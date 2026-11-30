@@ -1314,7 +1314,7 @@
       <!-- BUILD LABEL — BUMP THE TEXT ON EVERY PUSH (new date, or bump the letter for a same-day push).
            GitHub Pages can lag a push by a few minutes; this chip is how you know the deploy landed.
            If the chip doesn't show the expected build after Ctrl+F5, you're still on the old deploy. -->
-      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-11-23a</span>
+      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-11-25a</span>
       <div class="tright">
         <div class="swrap">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l3.5 3.5"/></svg>
@@ -4319,7 +4319,7 @@ function renderKanban(leads) {
       const flagHtml = l.inspectionRequired ? `<span class="chip chip-flag">Inspection</span>` : '';
       const muChip = leadRequiresMissUtility(l, _kbQuotes) ? `<span class="chip chip-flag" title="Trenching / ground rods on this job — call Miss Utility (811) at least 3 business days before digging">811</span>` : '';
       const panelChip = leadPanelInfoMissing(l) ? `<span class="chip chip-flag" title="Panel make / breaker size not recorded — fill in the Electrical Snapshot on the job detail page">⚠ Panel info</span>` : '';
-      const _custAct = getLeadCustomerAction(l.id);
+      const _custAct = getLeadCustomerAction(l.id, l);
       const actChip  = customerActionChip(_custAct, { compact: true });
       // Field two-status chip (2026-07-21): what the tech stamped, straight from milestones.
       const _fms = l.milestones||{};
@@ -6487,7 +6487,7 @@ function quoteStatusChip(s, q){
 //     at:      ISO string,
 //     reason:  optional decline reason,
 //     quoteId: id of the quote that was acted on }
-function getLeadCustomerAction(leadId) {
+function getLeadCustomerAction(leadId, leadObj) {
   if (!leadId) return null;
   // 28d: an acceptance the office has since un-accepted is history, not the
   // current state — the banner must not keep saying "Customer accepted on …".
@@ -6506,6 +6506,22 @@ function getLeadCustomerAction(leadId) {
   const _actOf = x => x.customerActionAction || (x.status === 'declined' ? 'declined' : 'accepted');
   const live = quotes.find(x => _actOf(x) !== 'declined' && x.status !== 'declined');
   const q = live || quotes[0];
+  // crm-2026-11-25a (Jon, William Gooden): the customer declined the Website
+  // quote, and the OFFICE accepted the Qmerit quote. An office accept
+  // stamps no customerActionAt, so the decline was still the only "customer
+  // action" and the job wore the red "Quote declined" banner while sitting in
+  // Scheduling with an accepted $1,566 scope. If the job has ANY accepted scope
+  // that is not itself declined, a decline on another quote is not the job's
+  // state: no banner, no "Declined" chip on the pipeline card.
+  if (!live) {
+    let _ld = leadObj || null;
+    if (!_ld) { try { _ld = getLead(leadId); } catch(e) { _ld = null; } }
+    const _accIds = _ld ? getAcceptedQuoteIds(_ld) : [];
+    if (_accIds.length) {
+      const _all = getQuotes();
+      if (_accIds.some(aid => { const a = _all.find(x => x.id === aid); return a && a.status !== 'declined'; })) return null;
+    }
+  }
   return {
     action:  q.customerActionAction || (q.status === 'declined' ? 'declined' : 'accepted'),
     at:      q.customerActionAt,
@@ -17836,7 +17852,7 @@ function renderJobDetail(id) {
   // so the team doesn't accidentally chase a customer who already said no
   // (or forget to act on someone who already said yes).
   let custActionBanner = '';
-  const _leadAct = getLeadCustomerAction(id);
+  const _leadAct = getLeadCustomerAction(id, lead);
   if (_leadAct) {
     const _dateStr = _leadAct.at
       ? new Date(_leadAct.at).toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric', year:'numeric'})
