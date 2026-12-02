@@ -1314,7 +1314,7 @@
       <!-- BUILD LABEL — BUMP THE TEXT ON EVERY PUSH (new date, or bump the letter for a same-day push).
            GitHub Pages can lag a push by a few minutes; this chip is how you know the deploy landed.
            If the chip doesn't show the expected build after Ctrl+F5, you're still on the old deploy. -->
-      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-11-25a</span>
+      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-01b</span>
       <div class="tright">
         <div class="swrap">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l3.5 3.5"/></svg>
@@ -1662,6 +1662,7 @@
   <div id="lb-img-wrap">
     <img id="lb-img" src="" alt="">
     <video id="lb-video" controls playsinline style="max-width:100%;max-height:100%;display:none;border-radius:4px"></video>
+    <div id="lb-vfb" style="display:none;flex-direction:column;align-items:center;gap:10px;max-width:100%;max-height:100%;color:#fff;text-align:center"></div>
     <button class="lb-nav" id="lb-prev" onclick="lbNav(-1)">&#8249;</button>
     <button class="lb-nav" id="lb-next" onclick="lbNav(1)">&#8250;</button>
   </div>
@@ -18978,7 +18979,7 @@ function _photoWhyBroken(f) {
   const nm = String((f && f.name) || '').toLowerCase();
   const mt = String((f && f.mimeType) || '').toLowerCase();
   if (mt.indexOf('video/') === 0 || /\.(mov|mp4|m4v|avi|3gp)$/.test(nm)) {
-    return { msg: 'Video', hint: 'Videos do not preview here — click to open it.' };
+    return { msg: 'Video', hint: 'Click to play it.' };
   }
   const hasLocal  = !!(f && f.dataUrl);
   const hasRemote = !!(f && (f.spUrl || f.downloadUrl || f.spDriveItemId));
@@ -18998,6 +18999,189 @@ function _photoWhyBroken(f) {
   }
   return { msg: 'Cannot display', hint: 'The image link has expired. Click ↻ Sync above to refresh it.' };
 }
+
+// ══════════════════════════════════════════════════════
+// ── VIDEO (crm-2026-12-01a) ──
+// Jon, 12/1: "I need videos to be saveable and viewable in the CRM. Right now
+// they are not." Three things were wrong: (1) a video picked in the office was
+// read whole into memory as base64 and kept in the browser's file store (big
+// phone videos failed, and every one ate device storage); (2) the job page drew
+// every file as an <img>, so a video was a broken tile; (3) videos a customer
+// TEXTED were never filed to the job (pictures only).
+//
+// THE MODEL NOW — a video is never copied into the browser:
+//   • The picked File goes straight to SharePoint (GreenKeyCRM_Photos/<job>/<cat>/)
+//     through the same upload session photos use. The record has dataUrl:null.
+//   • The record is written to IndexedDB ONLY after SharePoint confirms. Until
+//     then it lives in memory with a progress badge; a reload mid-upload loses
+//     nothing that was ever claimed to be saved (the tab warns before closing).
+//   • Playback = the signed SharePoint link in a <video>. If the browser cannot
+//     decode it (iPhone HEVC, texted 3GP), the lightbox falls back to
+//     SharePoint's own player (Graph driveItem/preview), then to a download.
+//   • Tiles show SharePoint's JPEG thumbnail (thumbUrl) — no video bytes are
+//     fetched just to draw a grid.
+// ⚠ Use _isVideoFile()/_isImageFile() — NOT mimeType.startsWith — anywhere a
+// grid and the lightbox must agree on which files they list. Open the lightbox
+// with openLightboxById(); a positional index drifts as soon as the two lists
+// are filtered differently.
+const _VID_EXT_RE = /\.(mov|mp4|m4v|3gp|3gpp|3g2|webm|avi|mkv|wmv|mpg|mpeg)$/i;
+const VIDEO_MAX_BYTES = 2 * 1024 * 1024 * 1024;   // 2 GB — a sanity stop, not a SharePoint limit
+const _vidLocalUrl = {};   // rec.id → blob: URL of a video picked in THIS tab (plays while it uploads)
+const _vidUp = {};         // rec.id → { pct, err, file, running } while an upload is unfinished
+const _vidThumbTry = {};   // rec.id → last time we asked SharePoint for a thumbnail
+function _isVideoFile(f) {
+  if (!f) return false;
+  return /^video\//i.test(String(f.mimeType || f.type || '')) || _VID_EXT_RE.test(String(f.name || ''));
+}
+function _isImageFile(f) {
+  if (!f || _isVideoFile(f)) return false;
+  return /^image\//i.test(String(f.mimeType || f.type || '')) || /\.(jpe?g|png|gif|webp|heic|heif|bmp|tiff?)$/i.test(String(f.name || ''));
+}
+function _vidSrc(f) {
+  if (!f) return '';
+  return _vidLocalUrl[f.id] || f.dataUrl || f.downloadUrl || '';
+}
+function _vidBadgeText(id) {
+  const st = _vidUp[id];
+  if (!st) return '';
+  if (st.err) return 'Upload failed — click to retry';
+  return 'Uploading ' + (st.pct || 0) + '%';
+}
+// Inner HTML for a square video tile (the caller supplies the positioned box).
+function _vidTileHtml(f) {
+  const th = f.thumbUrl
+    ? `<img src="${escHtml(f.thumbUrl)}" alt="" loading="lazy" decoding="async" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block" onerror="this.style.display='none'">`
+    : '';
+  const bt = _vidBadgeText(f.id);
+  return `<div style="position:absolute;inset:0;background:#15171c"></div>${th}
+    <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none">
+      <svg width="34" height="34" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="rgba(0,0,0,0.55)" stroke="white" stroke-width="1.5"/><polygon points="10,8 16,12 10,16" fill="white"/></svg>
+    </div>
+    <div id="vid-up-${escHtml(f.id)}" style="position:absolute;top:4px;left:4px;font-size:9.5px;font-weight:600;border-radius:6px;padding:1px 6px;pointer-events:none;color:#fff;background:${bt ? (/failed/.test(bt) ? 'rgba(231,76,60,0.92)' : 'rgba(41,128,185,0.92)') : 'rgba(0,0,0,0.6)'}">${escHtml(bt || 'VIDEO')}</div>`;
+}
+function _vidUpPaint(id) {
+  const el = document.getElementById('vid-up-' + id);
+  if (!el) return;
+  const bt = _vidBadgeText(id);
+  el.textContent = bt || 'VIDEO';
+  el.style.background = bt ? (/failed/.test(bt) ? 'rgba(231,76,60,0.92)' : 'rgba(41,128,185,0.92)') : 'rgba(0,0,0,0.6)';
+}
+function _vidRepaint(jobId) {
+  try {
+    if (S.page === 'files' && typeof renderFilesPage === 'function') renderFilesPage();
+    const jdBody = document.getElementById('jd-fm-body');
+    if (jdBody) {
+      const activeTab = document.querySelector('[id^="jd-fm-tab-"].active');
+      const activeCat = (activeTab && activeTab.id) ? activeTab.id.replace('jd-fm-tab-', '') : 'site';
+      if (typeof jdFMSetCat === 'function') jdFMSetCat(jobId, activeCat);
+    }
+  } catch (e) { console.warn('[GK] video repaint failed:', e); }
+}
+// Signed play link + JPEG thumbnail for a video that is in SharePoint.
+async function _vidFetchLinks(rec) {
+  if (!rec || !rec.spDriveItemId || !_spDrive) return false;
+  try {
+    if (typeof _msal !== 'undefined' && _msal) {
+      const accts = _msal.getAllAccounts();
+      if (accts && accts.length) { const tr = await _msal.acquireTokenSilent({ account: accts[0], scopes: GRAPH_SCOPES }); if (tr && tr.accessToken) _gToken = tr.accessToken; }
+    }
+  } catch (_) {}
+  if (!_gToken) return false;
+  const r = await fetch(`https://graph.microsoft.com/v1.0/drives/${_spDrive}/items/${rec.spDriveItemId}?$expand=thumbnails`,
+                        { headers: { 'Authorization': 'Bearer ' + _gToken } });
+  if (r.status === 404) { rec.spMissing = true; return false; }
+  if (!r.ok) return false;
+  const item = await r.json();
+  const url = item['@microsoft.graph.downloadUrl'] || '';
+  if (url) { rec.downloadUrl = url; rec.downloadUrlFetchedAt = Date.now(); }
+  const _th = (item.thumbnails && item.thumbnails[0]) || null;
+  const _tu = (_th && ((_th.large && _th.large.url) || (_th.medium && _th.medium.url) || (_th.small && _th.small.url))) || '';
+  if (_tu) rec.thumbUrl = _tu;
+  if (item.webUrl) rec.spUrl = item.webUrl;
+  if (item.name) rec.spName = item.name;
+  if (item.size) rec.size = item.size;
+  rec.spMissing = false;
+  return !!url;
+}
+// Create the record + start the upload. Returns { rec, done } — `done` resolves
+// true once SharePoint has the file (and only then is the record persisted).
+function addVideoRecord(jobId, category, file, extra) {
+  const rec = {
+    id:         'f-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+    jobId,
+    category,
+    subFolder:  null,
+    name:       file.name || 'video.mp4',
+    size:       file.size || 0,
+    mimeType:   file.type || 'video/mp4',
+    uploadedBy: (S.user && S.user.name) || 'Unknown',
+    uploadedAt: new Date().toISOString(),
+    isVideo:    true,
+    dataUrl:    null                 // never — the bytes live in SharePoint only
+  };
+  if (extra) Object.assign(rec, extra);
+  try { _vidLocalUrl[rec.id] = URL.createObjectURL(file); } catch (_) {}
+  _vidUp[rec.id] = { pct: 0, err: null, file, running: false };
+  _filesCache.push(rec);
+  return { rec, done: _vidUploadRun(rec) };
+}
+async function _vidUploadRun(rec) {
+  const st = _vidUp[rec.id];
+  if (!st || st.running) return false;
+  st.running = true; st.err = null; st.pct = 0; _vidUpPaint(rec.id);
+  let lastErr = null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (!_filesCache.includes(rec)) { delete _vidUp[rec.id]; return false; }   // deleted while waiting
+    try {
+      const r = await _uploadPhotoToSP(rec.jobId, rec.category, st.file, null, (sent, total) => {
+        st.pct = total ? Math.min(99, Math.floor(sent / total * 100)) : 0;
+        _vidUpPaint(rec.id);
+      });
+      if (!r || !r.webUrl) throw new Error('SharePoint did not confirm the upload (signed in to Microsoft?)');
+      rec.spUrl = r.webUrl;
+      rec.spDriveItemId = r.id || null;
+      rec.spName = r.name || null;
+      rec.spUploadFailedAt = null;
+      if (!_filesCache.includes(rec)) {
+        // The tile was deleted while the upload ran — do not leave an orphan in SharePoint.
+        if (rec.spDriveItemId) {
+          try { await fetch(`https://graph.microsoft.com/v1.0/drives/${_spDrive}/items/${rec.spDriveItemId}`, { method: 'DELETE', headers: { 'Authorization': 'Bearer ' + _gToken } }); } catch (_) {}
+        }
+        delete _vidUp[rec.id];
+        return false;
+      }
+      try { await _vidFetchLinks(rec); } catch (_) {}
+      await _idbPut(rec);            // saved to this browser's file list ONLY now
+      delete _vidUp[rec.id];
+      _vidRepaint(rec.jobId);
+      return true;
+    } catch (e) {
+      lastErr = e;
+      console.warn('[GK] video upload attempt ' + (attempt + 1) + ' failed for', rec.name, e);
+      if (attempt < 2) await new Promise(res => setTimeout(res, 2500 * (attempt + 1)));
+    }
+  }
+  st.running = false;
+  st.err = (lastErr && lastErr.message) ? String(lastErr.message).slice(0, 200) : 'upload failed';
+  _vidUpPaint(rec.id);
+  return false;
+}
+function _vidRetry(id) {
+  const rec = (_filesCache || []).find(f => f.id === id);
+  const st = _vidUp[id];
+  if (!rec || !st || st.running) return;
+  toast('Retrying "' + rec.name + '"…', 'info');
+  _vidUploadRun(rec).then(ok => {
+    if (ok) toast('"' + rec.name + '" is saved in SharePoint ✓', 'success');
+    else toast('"' + rec.name + '" still did not reach SharePoint (' + ((_vidUp[id] && _vidUp[id].err) || 'unknown error') + '). Keep this tab open and click the tile to try again.', 'error', 12000);
+  });
+}
+// A video still on its way to SharePoint exists only in this tab — warn before it is closed.
+window.addEventListener('beforeunload', (e) => {
+  try {
+    if (Object.keys(_vidUp).length) { e.preventDefault(); e.returnValue = ''; }
+  } catch (_) {}
+});
 
 function _imgSrc(f) {
   if (!f) return '';
@@ -19207,25 +19391,22 @@ function renderFMPhotos(jobId, cat) {
 
   if (!files.length) {
     return dzone + `<div class="empty" style="padding:24px 0">
-      <div class="etitle" style="font-size:13px">No photos yet in this category</div>
-      <div class="edesc">Upload or drag photos above</div>
+      <div class="etitle" style="font-size:13px">No photos or videos yet in this category</div>
+      <div class="edesc">Upload or drag photos or videos above</div>
     </div>`;
   }
 
   const thumbs = files.map((f,i) => {
-    const _isVid = ((f.mimeType||'')||(f.type||'')).startsWith('video/');
+    const _isVid = _isVideoFile(f);
     const _media = _isVid
-      ? `<video src="${_imgSrc(f)}" preload="metadata" muted playsinline style="width:100%;height:100%;object-fit:cover;display:block"></video>
-         <div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none">
-           <svg width="36" height="36" viewBox="0 0 24 24" fill="rgba(0,0,0,0.55)" stroke="white" stroke-width="1.5"><circle cx="12" cy="12" r="11" fill="rgba(0,0,0,0.55)"/><polygon points="10,8 16,12 10,16" fill="white" stroke="none"/></svg>
-         </div>`
+      ? _vidTileHtml(f)
       : (() => { const _wb = _photoWhyBroken(f); return `<img src="${_imgSrc(f)}" alt="${escHtml(f.name)}" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
          <div class="pthumb-err" style="display:none;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;padding:8px">
            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9l4-4 4 4 4-6 4 4"/></svg>
            <span style="font-size:11px">${escHtml(_wb.msg)}</span>
            <span style="font-size:10px;color:var(--text-muted);line-height:1.3">${escHtml(_wb.hint)}</span>
          </div>`; })();
-    return `<div class="pthumb" onclick="openLightbox('${jobId}','${cat}',${i})" style="cursor:pointer;position:relative">
+    return `<div class="pthumb" onclick="openLightboxById('${jobId}','${cat}','${f.id}')" style="cursor:pointer;position:relative">
       ${_media}
       <div class="plabel">${escHtml(f.name)}</div>
       <button class="prem" onclick="event.stopPropagation();fmDeleteFile('${f.id}','${jobId}','${cat}',null)" title="Delete">×</button>
@@ -19233,12 +19414,12 @@ function renderFMPhotos(jobId, cat) {
   }).join('');
 
   const listRows = files.map((f,i) => {
-    const _isVid = ((f.mimeType||'')||(f.type||'')).startsWith('video/');
+    const _isVid = _isVideoFile(f);
     const _miniMedia = _isVid
       ? `<div style="width:100%;height:100%;background:#000;color:white;display:flex;align-items:center;justify-content:center;font-size:9px">VIDEO</div>`
       : `<img src="${_imgSrc(f)}" alt="">`;
     return `<tr>
-    <td><div class="fm-mini-thumb" onclick="openLightbox('${jobId}','${cat}',${i})">${_miniMedia}</div></td>
+    <td><div class="fm-mini-thumb" onclick="openLightboxById('${jobId}','${cat}','${f.id}')">${_miniMedia}</div></td>
     <td style="font-size:12.5px">${escHtml(f.name)}</td>
     <td style="font-family:var(--mono);font-size:11px;color:var(--text-muted)">${fmtSize(f.size)}</td>
     <td style="font-size:11px;color:var(--text-muted)">${mdy(f.uploadedAt)||'—'}</td>
@@ -19413,14 +19594,26 @@ function fmProcessFiles(files, jobId, cat, subFolder) {
   // category so we can show one consolidated toast at the end (instead of one
   // per file).
   let _reroutedCount = 0;
+  let _videoCount = 0;
+  const _finish = () => {
+    const _others = files.length - _videoCount;
+    const parts = [];
+    if (_others > 0) parts.push(`${_others} file${_others>1?'s':''} uploaded ✓`);
+    if (_videoCount > 0) parts.push(`${_videoCount} video${_videoCount>1?'s':''} uploading to SharePoint — keep this tab open until the tile stops saying "Uploading"`);
+    const reroutedMsg = _reroutedCount > 0
+      ? ` — ${_reroutedCount} non-image file${_reroutedCount>1?'s':''} routed to Documents`
+      : '';
+    if (parts.length) toast(parts.join(' · ') + reroutedMsg, 'success', _videoCount > 0 ? 9000 : undefined);
+    refreshUI();
+  };
   files.forEach(async f => {
     try {
       // Per-file destination category: photo categories accept images AND
       // videos (customers send both). Anything else (PDFs, docs, audio, etc.)
       // gets rerouted to Documents so the dispatcher doesn't have to click
       // the right tab first.
-      const _isImage = (f.type || '').startsWith('image/');
-      const _isVideo = (f.type || '').startsWith('video/');
+      const _isVideo = _isVideoFile(f);
+      const _isImage = !_isVideo && (f.type || '').startsWith('image/');
       const _isMedia = _isImage || _isVideo;
       const _isPhotoCat = (cat === 'site' || cat === 'install');
       let _destCat = cat;
@@ -19429,6 +19622,29 @@ function fmProcessFiles(files, jobId, cat, subFolder) {
         _destCat = 'documents';
         _destSubFolder = null; // Documents doesn't use sub-folders
         _reroutedCount++;
+      }
+      // crm-2026-12-01a: a video is never read into memory or kept in this
+      // browser — it goes straight to SharePoint and the record is a link.
+      if (_isVideo) {
+        if (!(_gToken && _spDrive)) {
+          toast(`"${f.name}" was NOT added — videos are saved to SharePoint, and this browser is not signed in to Microsoft. Sign in, then add it again.`, 'error', 12000);
+          if (++done === files.length) _finish();
+          return;
+        }
+        if (f.size > VIDEO_MAX_BYTES) {
+          toast(`"${f.name}" is ${(f.size/1024/1024/1024).toFixed(1)} GB — too large to add here. Trim it, or put it in the job's SharePoint folder directly.`, 'error', 12000);
+          if (++done === files.length) _finish();
+          return;
+        }
+        const _v = addVideoRecord(jobId, _destCat, f);
+        _videoCount++;
+        const _mb = (f.size / 1024 / 1024).toFixed(0);
+        _v.done.then(ok => {
+          if (ok) toast(`Video "${f.name}" (${_mb} MB) is saved in SharePoint ✓`, 'success', 6000);
+          else if (_vidUp[_v.rec.id]) toast(`Video "${f.name}" did NOT reach SharePoint (${_vidUp[_v.rec.id].err || 'unknown error'}). Keep this tab open and click its tile to retry — it is not saved yet.`, 'error', 15000);
+        });
+        if (++done === files.length) _finish();
+        return;
       }
       let dataUrl;
       if (_isImage) {
@@ -19449,14 +19665,7 @@ function fmProcessFiles(files, jobId, cat, subFolder) {
       }
       if (!dataUrl) { toast(`Could not read ${f.name}`, 'error'); if (++done === files.length) refreshUI(); return; }
       addFileRecord(jobId, _destCat, _destSubFolder, f, dataUrl);
-      if (++done === files.length) {
-        const baseMsg = `${done} file${done>1?'s':''} uploaded ✓`;
-        const reroutedMsg = _reroutedCount > 0
-          ? ` — ${_reroutedCount} non-image file${_reroutedCount>1?'s':''} routed to Documents`
-          : '';
-        toast(baseMsg + reroutedMsg, 'success');
-        refreshUI();
-      }
+      if (++done === files.length) _finish();
     } catch(err) {
       const msg = (err?.name === 'QuotaExceededError' || err?.code === 22) ? 'Storage full — remove old photos to free space' : `Error uploading ${f.name}: ${err?.message||'unknown error'}`;
       toast(msg, 'error');
@@ -19587,16 +19796,26 @@ async function fmImportFromUrl(inputId, jobId, cat) {
 // ── LIGHTBOX ──
 let LBFiles = []; let LBIdx = 0;
 
+// crm-2026-12-01a: one definition of "what the lightbox cycles through", by
+// name as well as MIME type (a .mov SharePoint reports with an odd type is
+// still a video). Grids open the lightbox by FILE ID through openLightboxById.
+function _lbFilesFor(jobId, cat) {
+  return getJobFiles(jobId).filter(f => f.category === cat && (_isImageFile(f) || _isVideoFile(f)));
+}
+function openLightboxById(jobId, cat, fileId) {
+  const st = _vidUp[fileId];
+  if (st && st.err && !st.running) { _vidRetry(fileId); return; }   // failed upload → the click retries it
+  const files = _lbFilesFor(jobId, cat);
+  const i = files.findIndex(f => f.id === fileId);
+  if (i < 0) { if (typeof openFMFile === 'function') openFMFile(fileId); return; }
+  openLightbox(jobId, cat, i);
+}
 function openLightbox(jobId, cat, idx) {
   // Filter on mimeType (not dataUrl) so SharePoint-hydrated photos (dataUrl=null
   // but downloadUrl/spUrl populated) aren't excluded. Must match the same
   // filter the calling thumbnail grids use, otherwise the click index drifts.
   // Include videos alongside images so the lightbox cycles through both.
-  const files = getJobFiles(jobId).filter(f => {
-    if (f.category !== cat) return false;
-    const mt = f.mimeType || '';
-    return mt.startsWith('image/') || mt.startsWith('video/');
-  });
+  const files = _lbFilesFor(jobId, cat);
   if (!files.length) return;
   LBFiles = files;
   LBIdx   = Math.max(0, Math.min(idx, files.length-1));
@@ -19614,9 +19833,11 @@ function closeLightbox() {
   const vidEl = document.getElementById('lb-video');
   if (vidEl) {
     try { vidEl.pause(); } catch(_){}
+    vidEl.onerror = null; vidEl.onloadedmetadata = null;
     vidEl.removeAttribute('src');
     try { vidEl.load(); } catch(_){}
   }
+  _lbVideoFallbackClear();
   _resetLBZoom();
   _lbLoadSeq++;                // cancel any full-res swap still in flight
   LBFiles = []; LBIdx = 0;
@@ -19716,6 +19937,8 @@ function _setupLightboxZoom() {
   wrap.addEventListener('wheel', (e) => {
     // Only intercept when over the image area (the wrap fills that area).
     if ((e.target && e.target.id === 'lb-video')) return;
+    if (e.target && e.target.closest && e.target.closest('#lb-vfb')) return;
+    { const _cur = LBFiles[LBIdx]; if (_cur && _isVideoFile(_cur)) return; }   // nothing to zoom on a video
     e.preventDefault();
     const factor = e.deltaY > 0 ? 1/1.15 : 1.15;
     _lbZoomTo(LBZoom * factor, e.clientX, e.clientY);   // zoom toward the cursor
@@ -19847,6 +20070,120 @@ async function _lbUpgradeToFullRes(f, seq) {
   }
 }
 
+// ── LIGHTBOX VIDEO (crm-2026-12-01a) ──
+// Order of attempts: (1) the browser's own <video> on the local copy / signed
+// SharePoint link; (2) if the link had expired, one fresh link by item ID;
+// (3) if the browser cannot decode the file (HEVC .mov, 3GP…), SharePoint's
+// player embedded in the lightbox; (4) buttons — new tab / download.
+function _lbVideoFallbackClear() {
+  const fb = document.getElementById('lb-vfb');
+  if (fb) { fb.style.display = 'none'; fb.innerHTML = ''; }
+}
+async function _lbVideoShow(f, seq) {
+  const vidEl = document.getElementById('lb-video');
+  if (!vidEl) return;
+  let triedFresh = false;
+  const _fresh = async () => {
+    if (triedFresh || !f.spDriveItemId || _vidLocalUrl[f.id] || f.dataUrl) return false;
+    triedFresh = true;
+    let ok = false;
+    try { ok = await _vidFetchLinks(f); } catch (_) {}
+    if (ok) { try { _idbPut(f); } catch (_) {} }
+    return ok && seq === _lbLoadSeq;
+  };
+  vidEl.onerror = async () => {
+    if (seq !== _lbLoadSeq) return;
+    if (await _fresh()) { vidEl.src = f.downloadUrl; return; }
+    if (seq !== _lbLoadSeq) return;
+    _lbVideoFallback(f, seq);
+  };
+  // Some files "load" with sound only (no decodable picture) — treat as unplayable.
+  vidEl.onloadedmetadata = () => {
+    if (seq !== _lbLoadSeq) return;
+    if (!vidEl.videoWidth) _lbVideoFallback(f, seq);
+  };
+  let src = _vidSrc(f);
+  const stale = !_vidLocalUrl[f.id] && !f.dataUrl && f.downloadUrl && (Date.now() - (f.downloadUrlFetchedAt || 0)) > 50 * 60 * 1000;
+  if (!src || stale) {
+    if (await _fresh()) src = f.downloadUrl;
+    if (seq !== _lbLoadSeq) return;
+  }
+  if (!src) { _lbVideoFallback(f, seq); return; }
+  vidEl.src = src;
+}
+function _lbVideoFallback(f, seq) {
+  const vidEl = document.getElementById('lb-video');
+  const fb = document.getElementById('lb-vfb');
+  if (vidEl) {
+    vidEl.onerror = null; vidEl.onloadedmetadata = null;
+    try { vidEl.pause(); } catch (_) {}
+    vidEl.removeAttribute('src');
+    try { vidEl.load(); } catch (_) {}
+    vidEl.style.display = 'none';
+  }
+  if (!fb) return;
+  const id = escHtml(f.id);
+  const btn = 'background:#2e7d32;color:#fff;border:none;border-radius:6px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit';
+  const btn2 = 'background:rgba(255,255,255,0.12);color:#fff;border:1px solid rgba(255,255,255,0.35);border-radius:6px;padding:8px 14px;font-size:13px;cursor:pointer;font-family:inherit';
+  const inSP = !!f.spDriveItemId;
+  fb.innerHTML = `
+    <div id="lb-vfb-frame" style="display:none"></div>
+    <div id="lb-vfb-msg" style="font-size:13px;line-height:1.5;max-width:520px">
+      ${inSP ? 'This browser cannot play this video format directly (common with phone videos). Loading SharePoint’s player…'
+             : 'This video is not in SharePoint and this browser cannot play it. Download it and open it with another player.'}
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+      ${inSP ? `<button type="button" style="${btn}" onclick="_lbVideoSpPlayer('${id}',true)">↗ Open in SharePoint player (new tab)</button>` : ''}
+      <button type="button" style="${btn2}" onclick="fmDownloadFile('${id}')">⬇ Download the video</button>
+    </div>`;
+  fb.style.display = 'flex';
+  if (inSP) _lbVideoSpPlayer(f.id, false, seq);
+}
+// SharePoint's own player (Graph driveItem → preview). newTab=true opens it in
+// a tab; otherwise it is embedded in the lightbox.
+async function _lbVideoSpPlayer(fileId, newTab, seq) {
+  const f = (_filesCache || []).find(x => x.id === fileId);
+  if (!f) return;
+  // Open the tab synchronously (inside the click) so the pop-up blocker allows it.
+  const win = newTab ? window.open('about:blank', '_blank') : null;
+  let url = '';
+  try {
+    if (f.spDriveItemId && _spDrive) {
+      try {
+        if (typeof _msal !== 'undefined' && _msal) {
+          const accts = _msal.getAllAccounts();
+          if (accts && accts.length) { const tr = await _msal.acquireTokenSilent({ account: accts[0], scopes: GRAPH_SCOPES }); if (tr && tr.accessToken) _gToken = tr.accessToken; }
+        }
+      } catch (_) {}
+      const r = await fetch(`https://graph.microsoft.com/v1.0/drives/${_spDrive}/items/${f.spDriveItemId}/preview`, {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + _gToken, 'Content-Type': 'application/json' },
+        body: '{}'
+      });
+      if (r.ok) { const j = await r.json(); url = (j && j.getUrl) || ''; }
+      else console.warn('[GK] video preview link failed:', r.status);
+    }
+  } catch (e) { console.warn('[GK] video preview link failed:', e); }
+  if (newTab) {
+    const target = url || f.spUrl || '';
+    if (!target) { try { win && win.close(); } catch (_) {} toast('Could not get a SharePoint link for this video — use Download instead.', 'error', 8000); return; }
+    if (win) { try { win.location.href = target; } catch (_) { window.open(target, '_blank'); } }
+    else toast('Pop-up blocked — allow pop-ups for this site, then click again.', 'warning', 8000);
+    return;
+  }
+  if (seq !== _lbLoadSeq) return;                 // the user moved on
+  const frameBox = document.getElementById('lb-vfb-frame');
+  const msg = document.getElementById('lb-vfb-msg');
+  if (!frameBox || !msg) return;
+  if (!url) {
+    msg.textContent = 'This browser cannot play this video format, and SharePoint’s player could not be loaded here. Use one of the buttons below.';
+    return;
+  }
+  frameBox.innerHTML = `<iframe src="${escHtml(url)}" allow="autoplay; fullscreen" allowfullscreen style="width:min(960px,86vw);height:min(60vh,540px);border:0;border-radius:6px;background:#000"></iframe>`;
+  frameBox.style.display = 'block';
+  msg.textContent = 'Playing through SharePoint’s player (this browser cannot play the file directly). Blank or asking you to sign in? Use the new-tab button.';
+}
+
 function renderLB() {
   const f = LBFiles[LBIdx];
   if (!f) return;
@@ -19854,12 +20191,15 @@ function renderLB() {
   const vidEl  = document.getElementById('lb-video');
   const infoEl = document.getElementById('lb-info');
   const ctrEl  = document.getElementById('lb-ctr');
-  const _isVid = (f.mimeType||'').startsWith('video/');
+  const _isVid = _isVideoFile(f);
+  const _seq = ++_lbLoadSeq;
+  _lbVideoFallbackClear();
   if (vidEl) {
+    vidEl.onerror = null; vidEl.onloadedmetadata = null;
     if (_isVid) {
-      vidEl.src = _imgSrc(f);
       vidEl.style.display = 'block';
-      if (imgEl) imgEl.style.display = 'none';
+      if (imgEl) { imgEl.style.display = 'none'; imgEl.removeAttribute('src'); }
+      _lbVideoShow(f, _seq);
     } else {
       vidEl.pause && vidEl.pause();
       vidEl.removeAttribute('src');
@@ -19868,7 +20208,6 @@ function renderLB() {
       if (imgEl) imgEl.style.display = 'block';
     }
   }
-  const _seq = ++_lbLoadSeq;
   if (imgEl && !_isVid) {
     imgEl.onload = () => {
       if (_seq !== _lbLoadSeq) return;
@@ -19881,7 +20220,7 @@ function renderLB() {
   }
   if (infoEl) infoEl.innerHTML = `
     <span style="font-weight:500;color:white;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(f.name)}</span>
-    <span style="color:rgba(255,255,255,0.45);font-size:11px">${fmtSize(f.size)} · ${mdy(f.uploadedAt)||'—'} · ${escHtml(f.uploadedBy||'—')}<span id="lb-px"></span></span>`;
+    <span style="color:rgba(255,255,255,0.45);font-size:11px">${fmtSize(f.size)} · ${mdy(f.uploadedAt)||'—'} · ${escHtml(f.uploadedBy||'—')}<span id="lb-px"></span>${_isVid ? ` · <a href="javascript:void(0)" onclick="fmDownloadFile('${escHtml(f.id)}')" style="color:#7fd1ff">⬇ Download</a>${f.spDriveItemId ? ` · <a href="javascript:void(0)" onclick="_lbVideoSpPlayer('${escHtml(f.id)}',true)" style="color:#7fd1ff">↗ Open in SharePoint player</a>` : ''}` : ''}</span>`;
   if (ctrEl)  ctrEl.textContent = `${LBIdx+1} / ${LBFiles.length}`;
   const prevEl = document.getElementById('lb-prev');
   const nextEl = document.getElementById('lb-next');
@@ -19971,8 +20310,8 @@ function renderFMJobCat(jobId, cat) {
   const dzone = `<div class="dzone" id="${dzId}" style="padding:14px"
     ondragover="fmDragOver(event,'${dzId}')" ondragleave="fmDragLeave('${dzId}')" ondrop="fmDrop(event,'${jobId}','${cat}',null,'${dzId}')">
     <input type="file" multiple accept="image/*,video/*" onchange="fmFileInput(event,'${jobId}','${cat}',null)">
-    <div class="dtitle" style="font-size:12px">Drop photos here or click to upload</div>
-    <div class="dsub" style="font-size:11px">JPG, PNG, HEIC</div>
+    <div class="dtitle" style="font-size:12px">Drop photos or videos here or click to upload</div>
+    <div class="dsub" style="font-size:11px">JPG, PNG, HEIC · MP4, MOV (videos go straight to SharePoint)</div>
   </div>
   <div style="text-align:center;margin-top:6px">
     <button class="cambtn" style="font-size:12px;padding:6px 12px" onclick="fmOpenCamera('${jobId}','${cat}')">
@@ -19993,7 +20332,13 @@ function renderFMJobCat(jobId, cat) {
 
   if (!files.length) return dzone;
 
-  const thumbs = files.map((f,i) => `<div class="pthumb" onclick="openLightbox('${jobId}','${cat}',${i})" style="cursor:pointer">
+  const thumbs = files.map((f,i) => _isVideoFile(f)
+    ? `<div class="pthumb" onclick="openLightboxById('${jobId}','${cat}','${f.id}')" style="cursor:pointer" title="${escHtml(f.name)} — click to play">
+    ${_vidTileHtml(f)}
+    <div class="plabel">${escHtml(f.name)}</div>
+    <button class="prem" onclick="event.stopPropagation();fmDeleteFile('${f.id}','${jobId}','${cat}',null)" title="Delete">×</button>
+  </div>`
+    : `<div class="pthumb" onclick="openLightboxById('${jobId}','${cat}','${f.id}')" style="cursor:pointer">
     <img src="${_imgSrc(f)}" alt="${escHtml(f.name)}" onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">
     <div class="pthumb-err" style="display:none;flex-direction:column;text-align:center;padding:6px" title="${escHtml(_photoWhyBroken(f).hint)}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9l4-4 4 4 4-6 4 4"/></svg><span>${escHtml(_photoWhyBroken(f).msg)}</span></div>
     <div class="plabel">${escHtml(f.name)}</div>
@@ -23985,21 +24330,26 @@ function renderTechPage(leadId) {
 
   // ── Photos — site (read) + install (write) ──
   const allFiles = getJobFiles(leadId);
-  const sitePhotos = allFiles.filter(f => f.category === 'site' && (f.mimeType||'').startsWith('image/'));
-  const installPhotos = allFiles.filter(f => f.category === 'install' && (f.mimeType||'').startsWith('image/'));
+  const sitePhotos = allFiles.filter(f => f.category === 'site' && (_isImageFile(f) || _isVideoFile(f)));
+  const installPhotos = allFiles.filter(f => f.category === 'install' && (_isImageFile(f) || _isVideoFile(f)));
+  // crm-2026-12-01a: videos are listed too (they used to be filtered out here),
+  // and the lightbox is opened by file id so the two lists cannot drift.
+  const _techCell = f => _isVideoFile(f)
+    ? `<div style="position:relative;width:100%;height:100%">${_vidTileHtml(f)}</div>`
+    : `<img src="${_imgSrc(f)}" alt="" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover">`;
 
   const siteGrid = sitePhotos.length
     ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:6px">
-        ${sitePhotos.map((f,i)=>`<div class="gk-photocell" onclick="openLightbox('${leadId}','site',${sitePhotos.indexOf(f)})" style="aspect-ratio:1;border-radius:6px;overflow:hidden;border:1px solid var(--border);cursor:pointer;background:var(--bg-elevated)">
-          <img src="${_imgSrc(f)}" alt="" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover">
+        ${sitePhotos.map((f,i)=>`<div class="gk-photocell" onclick="openLightboxById('${leadId}','site','${f.id}')" style="aspect-ratio:1;border-radius:6px;overflow:hidden;border:1px solid var(--border);cursor:pointer;background:var(--bg-elevated)">
+          ${_techCell(f)}
         </div>`).join('')}
       </div>`
     : `<div style="font-size:12px;color:var(--text-muted);padding:8px 0">No site photos on file.</div>`;
 
   const installGrid = installPhotos.length
     ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:6px;margin-top:10px">
-        ${installPhotos.map((f,i)=>`<div class="gk-photocell" onclick="openLightbox('${leadId}','install',${installPhotos.indexOf(f)})" style="aspect-ratio:1;border-radius:6px;overflow:hidden;border:1px solid var(--border);cursor:pointer;background:var(--bg-elevated)">
-          <img src="${_imgSrc(f)}" alt="" loading="lazy" decoding="async" style="width:100%;height:100%;object-fit:cover">
+        ${installPhotos.map((f,i)=>`<div class="gk-photocell" onclick="openLightboxById('${leadId}','install','${f.id}')" style="aspect-ratio:1;border-radius:6px;overflow:hidden;border:1px solid var(--border);cursor:pointer;background:var(--bg-elevated)">
+          ${_techCell(f)}
         </div>`).join('')}
       </div>`
     : '';
@@ -28554,7 +28904,7 @@ function _regenLeadInfoForm(leadId) {
   }, 1500);
 }
 
-async function _uploadPhotoToSP(jobId, category, file, dataUrl) {
+async function _uploadPhotoToSP(jobId, category, file, dataUrl, onProgress) {
   if (!_spDrive) return null;
 
   // Refresh the Graph token in case ours expired (~1 hr TTL).
@@ -28585,7 +28935,15 @@ async function _uploadPhotoToSP(jobId, category, file, dataUrl) {
   // still take the resize path below — the original bytes are gone/undecodable.
   const _origOk = (typeof Blob !== 'undefined') && (file instanceof Blob) && file.size > 0 &&
                   /^image\/(jpeg|jpg|pjpeg|png|webp)$/i.test(file.type || '');
-  if (_origOk) {
+  // crm-2026-12-01a: a VIDEO is uploaded exactly as picked — no dataUrl, no
+  // re-encode, never held as base64 (see the VIDEO block above _imgSrc).
+  const _vidOk = (typeof Blob !== 'undefined') && (file instanceof Blob) && file.size > 0 && _isVideoFile(file);
+  if (_vidOk) {
+    uploadName = file.name || 'video.mp4';
+    uploadType = file.type || 'video/mp4';
+    blob       = file;
+    console.log(`[GK] Video uploading: ${uploadName} (${(file.size/1024/1024).toFixed(1)} MB)`);
+  } else if (_origOk) {
     uploadName = file.name || 'photo.jpg';
     uploadType = file.type;
     blob       = file;
@@ -28654,25 +29012,38 @@ async function _uploadPhotoToSP(jobId, category, file, dataUrl) {
     // multiples of 320 KiB (per docs). 5 MB chunks are a safe default for
     // browser-side uploads — small enough to retry on flaky cell signal,
     // large enough to keep round-trip overhead reasonable.
-    const CHUNK_SIZE = 5 * 320 * 1024;   // 1.6 MB — multiple of 320 KiB, safe for cell uplinks
+    // crm-2026-12-01a: big files (videos) use 6.4 MB chunks so a 150 MB clip is
+    // ~24 requests instead of ~94; each chunk is retried on a dropped
+    // connection or a 5xx before the whole upload is given up.
+    const CHUNK_SIZE = (fileSize > 24 * 1024 * 1024 ? 20 : 5) * 320 * 1024;   // multiple of 320 KiB (Graph rule)
     let uploaded = 0;
     let lastResult = null;
     while (uploaded < fileSize) {
       const chunkEnd = Math.min(uploaded + CHUNK_SIZE, fileSize);
       const chunk = blob.slice(uploaded, chunkEnd);
-      const chunkResp = await fetch(session.uploadUrl, {
-        method: 'PUT',
-        headers: {
-          'Content-Length': (chunkEnd - uploaded).toString(),
-          'Content-Range': `bytes ${uploaded}-${chunkEnd - 1}/${fileSize}`
-        },
-        body: chunk
-      });
+      let chunkResp = null, _chunkErr = null;
+      for (let _try = 0; _try < 4; _try++) {
+        try {
+          chunkResp = await fetch(session.uploadUrl, {
+            method: 'PUT',
+            headers: {
+              'Content-Length': (chunkEnd - uploaded).toString(),
+              'Content-Range': `bytes ${uploaded}-${chunkEnd - 1}/${fileSize}`
+            },
+            body: chunk
+          });
+          _chunkErr = null;
+          if (chunkResp.status < 500) break;        // success, or an error a retry will not fix
+        } catch (e) { _chunkErr = e; chunkResp = null; }
+        if (_try < 3) await new Promise(res => setTimeout(res, 1500 * (_try + 1)));
+      }
+      if (!chunkResp) throw new Error(`Chunk upload failed at byte ${uploaded}: ${(_chunkErr && _chunkErr.message) || 'network error'}`);
       if (!chunkResp.ok && chunkResp.status !== 202) {
         const errTxt = await chunkResp.text().catch(()=>'');
         throw new Error(`Chunk upload ${chunkResp.status} at byte ${uploaded}: ${errTxt.slice(0,200)}`);
       }
       uploaded = chunkEnd;
+      if (typeof onProgress === 'function') { try { onProgress(uploaded, fileSize); } catch (_) {} }
       if (chunkResp.status === 200 || chunkResp.status === 201) {
         lastResult = await chunkResp.json();
         break;
@@ -28959,7 +29330,9 @@ async function _refreshUrlsByItemId(jobId, force) {
   const targets = (_filesCache || []).filter(f =>
     f.jobId === jobId && f.spDriveItemId &&
     ((!f.downloadUrl || (Date.now() - (f.downloadUrlFetchedAt || 0)) > URL_FRESH_MS)
-      || (_isImg(f) && !f.thumbUrl)));
+      || (_isImg(f) && !f.thumbUrl)
+      || (_isVideoFile(f) && !f.thumbUrl && (Date.now() - (_vidThumbTry[f.id] || 0)) > 10 * 60 * 1000)));
+  targets.forEach(f => { if (_isVideoFile(f) && !f.thumbUrl) _vidThumbTry[f.id] = Date.now(); });
   let refreshed = 0, missing = 0;
   for (const f of targets) {
     try {
@@ -31835,7 +32208,7 @@ function openInspReviewModal(leadId) {
     const i = catIdx[f.category] = (catIdx[f.category] ?? -1) + 1;
     const src = _inspImgSrc(f);
     return `<div style="position:relative">
-      <img src="${escHtml(src)}" loading="lazy" style="width:104px;height:104px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:zoom-in;display:block" onclick="openLightbox('${leadId}','${f.category}',${i})" onerror="_inspTileDead(this,'${escHtml(f.id)}')" alt="" title="Click to zoom — scroll to zoom closer">
+      <img src="${escHtml(src)}" loading="lazy" style="width:104px;height:104px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:zoom-in;display:block" onclick="openLightboxById('${leadId}','${f.category}','${escHtml(f.id)}')" onerror="_inspTileDead(this,'${escHtml(f.id)}')" alt="" title="Click to zoom — scroll to zoom closer">
       <input type="checkbox" class="insp-pick" data-fid="${escHtml(f.id)}" data-cat="${escHtml(f.category||'')}" onchange="_inspPickTally()" style="position:absolute;top:6px;left:6px;width:18px;height:18px;accent-color:var(--green)">
       ${f.category === 'install' ? '' : `<span style="position:absolute;bottom:4px;left:4px;font-size:9px;background:rgba(0,0,0,.55);color:#fff;border-radius:6px;padding:1px 5px">${escHtml(f.category)}</span>`}
     </div>`;
@@ -37046,6 +37419,10 @@ const _OL_SYNC_FORWARD_DAYS = 60;
 const _OL_SYNC_MIN_GAP_MS   = 4 * 60 * 1000;   // don't hammer Graph on every tick
 let _olSyncLastRun = 0;
 let _olSyncRunning = false;
+// crm-2026-12-01b — see the ⚠ FALSE "DELETED" block inside syncOutlookAppointments.
+const _olMissingSeen = {};                     // event id → when THIS tab first confirmed it gone
+const _OL_MISSING_CONFIRM_MS = 3 * 60 * 1000;  // …and it must still be gone this much later
+const _OL_DIRECT_CHECK_MAX   = 30;             // per run
 
 function _olLocalIso(d) {
   const p = n => String(n).padStart(2, '0');
@@ -37053,11 +37430,112 @@ function _olLocalIso(d) {
          'T' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':00';
 }
 
+// ── ONE-TIME REPAIR — the 11/30 4:57 PM false "deleted" sweep (crm-2026-12-01b) ──
+// 14 booked visits had their dates cleared by the bug described in
+// syncOutlookAppointments. Every one of their Outlook events still exists (checked
+// 12/1). This puts each date back — but only after asking Outlook for that exact
+// event and taking the date and time Outlook holds now. Rows: lead, appointment,
+// event id (from the 11/29 pre-archive snapshot), original date. The last row was
+// booked after that snapshot, so it is found by subject on its day instead.
+// Runs once, only under Jon's sign-in (the ids are his mailbox's). A visit that
+// has since been rebooked by hand (it has a date again) is left alone.
+// ⚠ SAFE TO DELETE this whole block once CRM_STATUS says the repair ran.
+const _OL_REPAIR_1130_KEY = 'gk_ol_repair_1130';
+const _OL_REPAIR_1130_OWNER = 'jonathan.allen@greenkey-usa.com';
+const _OL_REPAIR_1130_CAL = "AAMkADE3ZWEyNDg4LWRhZTctNDIyOC05OWFiLTEzNWY0Mzg1OTJhYgBGAAAAAACwUSDHD5fbRJ8H4Q0E8LOLBwBI5pqkqZ7jSIHjrtUofXNKAAAAAAEGAABI5pqkqZ7jSIHjrtUofXNKAACxEZMwAAA=";
+const _OL_REPAIR_1130 = [
+  {"l": "GK-2026-7894921", "a": "appt-mw3ywe5a-f3mf8", "e": "AAMkADE3ZWEyNDg4LWRhZTctNDIyOC05OWFiLTEzNWY0Mzg1OTJhYgBGAAAAAACwUSDHD5fbRJ8H4Q0E8LOLBwBI5pqkqZ7jSIHjrtUofXNKAACxD71_AABI5pqkqZ7jSIHjrtUofXNKAAP8sMMeAAA=", "d": "2026-11-23"},
+  {"l": "GK-2026-9960234", "a": "appt-mwv7o1f7-ff07g", "e": "AAMkADE3ZWEyNDg4LWRhZTctNDIyOC05OWFiLTEzNWY0Mzg1OTJhYgBGAAAAAACwUSDHD5fbRJ8H4Q0E8LOLBwBI5pqkqZ7jSIHjrtUofXNKAACxD71_AABI5pqkqZ7jSIHjrtUofXNKAAQJSvrrAAA=", "d": "2026-11-25"},
+  {"l": "GK-2026-7296996", "a": "appt-mwqkrkb5-dlmx2", "e": "AAMkADE3ZWEyNDg4LWRhZTctNDIyOC05OWFiLTEzNWY0Mzg1OTJhYgBGAAAAAACwUSDHD5fbRJ8H4Q0E8LOLBwBI5pqkqZ7jSIHjrtUofXNKAACxD71_AABI5pqkqZ7jSIHjrtUofXNKAAQGWbyqAAA=", "d": "2026-11-25"},
+  {"l": "GK-2026-7722751", "a": "appt-mwqkqoqh-2ausi", "e": "AAMkADE3ZWEyNDg4LWRhZTctNDIyOC05OWFiLTEzNWY0Mzg1OTJhYgBGAAAAAACwUSDHD5fbRJ8H4Q0E8LOLBwBI5pqkqZ7jSIHjrtUofXNKAACxD71_AABI5pqkqZ7jSIHjrtUofXNKAAQGWbypAAA=", "d": "2026-11-25"},
+  {"l": "GK-2026-4262995", "a": "appt-mwv89w55-cmitx", "e": "AAMkADE3ZWEyNDg4LWRhZTctNDIyOC05OWFiLTEzNWY0Mzg1OTJhYgBGAAAAAACwUSDHD5fbRJ8H4Q0E8LOLBwBI5pqkqZ7jSIHjrtUofXNKAACxD71_AABI5pqkqZ7jSIHjrtUofXNKAAQJSvrtAAA=", "d": "2026-11-25"},
+  {"l": "GK-2026-9112051", "a": "appt-mwqk71vo-7w6jz", "e": "AAMkADE3ZWEyNDg4LWRhZTctNDIyOC05OWFiLTEzNWY0Mzg1OTJhYgBGAAAAAACwUSDHD5fbRJ8H4Q0E8LOLBwBI5pqkqZ7jSIHjrtUofXNKAACxD71_AABI5pqkqZ7jSIHjrtUofXNKAAQGWbyoAAA=", "d": "2026-11-30"},
+  {"l": "GK-2026-0358132", "a": "appt-mwvaa7kz-oz1ha", "e": "AAMkADE3ZWEyNDg4LWRhZTctNDIyOC05OWFiLTEzNWY0Mzg1OTJhYgBGAAAAAACwUSDHD5fbRJ8H4Q0E8LOLBwBI5pqkqZ7jSIHjrtUofXNKAACxD71_AABI5pqkqZ7jSIHjrtUofXNKAAQJSvrvAAA=", "d": "2026-11-30"},
+  {"l": "GK-2026-7561854", "a": "appt-mwqjkggk-pqkna", "e": "AAMkADE3ZWEyNDg4LWRhZTctNDIyOC05OWFiLTEzNWY0Mzg1OTJhYgBGAAAAAACwUSDHD5fbRJ8H4Q0E8LOLBwBI5pqkqZ7jSIHjrtUofXNKAACxD71_AABI5pqkqZ7jSIHjrtUofXNKAAQGWbynAAA=", "d": "2026-12-04"},
+  {"l": "GK-2026-9254750", "a": "appt-mwjw17lo-e6gd3", "e": "AAMkADE3ZWEyNDg4LWRhZTctNDIyOC05OWFiLTEzNWY0Mzg1OTJhYgBGAAAAAACwUSDHD5fbRJ8H4Q0E8LOLBwBI5pqkqZ7jSIHjrtUofXNKAACxD71_AABI5pqkqZ7jSIHjrtUofXNKAAQDqoVeAAA=", "d": "2026-12-07"},
+  {"l": "GK-2026-5771125", "a": "appt-mwvh3ac9-xnbs8", "e": "AAMkADE3ZWEyNDg4LWRhZTctNDIyOC05OWFiLTEzNWY0Mzg1OTJhYgBGAAAAAACwUSDHD5fbRJ8H4Q0E8LOLBwBI5pqkqZ7jSIHjrtUofXNKAACxD71_AABI5pqkqZ7jSIHjrtUofXNKAAQJSvrwAAA=", "d": "2026-12-07"},
+  {"l": "GK-2026-6075085", "a": "appt-mwfk4z78-vy44k", "e": "AAMkADE3ZWEyNDg4LWRhZTctNDIyOC05OWFiLTEzNWY0Mzg1OTJhYgBGAAAAAACwUSDHD5fbRJ8H4Q0E8LOLBwBI5pqkqZ7jSIHjrtUofXNKAACxD71_AABI5pqkqZ7jSIHjrtUofXNKAAP-z4woAAA=", "d": "2026-12-08"},
+  {"l": "GK-2026-0301362", "a": "appt-mwvhjo55-bzrux", "e": "AAMkADE3ZWEyNDg4LWRhZTctNDIyOC05OWFiLTEzNWY0Mzg1OTJhYgBGAAAAAACwUSDHD5fbRJ8H4Q0E8LOLBwBI5pqkqZ7jSIHjrtUofXNKAACxD71_AABI5pqkqZ7jSIHjrtUofXNKAAQJSvryAAA=", "d": "2026-12-11"},
+  {"l": "GK-2026-2941889", "a": "appt-mwv92t9q-kx0fa", "e": "AAMkADE3ZWEyNDg4LWRhZTctNDIyOC05OWFiLTEzNWY0Mzg1OTJhYgBGAAAAAACwUSDHD5fbRJ8H4Q0E8LOLBwBI5pqkqZ7jSIHjrtUofXNKAACxD71_AABI5pqkqZ7jSIHjrtUofXNKAAQJSvruAAA=", "d": "2026-12-11"},
+  {"l": "GK-2026-0544134", "a": "appt-mx3qlrs2-jsqkm", "e": "", "d": "2026-12-14", "s": "Marannano"}
+];
+let _olRepair1130Busy = false;
+async function _olRepairFalseDeletes1130() {
+  try { if (localStorage.getItem(_OL_REPAIR_1130_KEY)) return null; } catch (_) { return null; }
+  const me = (typeof _msal !== 'undefined' && _msal && (_msal.getAllAccounts()[0] || {}).username || '').toLowerCase();
+  if (me !== _OL_REPAIR_1130_OWNER || _olRepair1130Busy) return null;
+  _olRepair1130Busy = true;
+  try { return await _olRepair1130Run(); } finally { _olRepair1130Busy = false; }
+}
+async function _olRepair1130Run() {
+  try { const tr = await _msal.acquireTokenSilent({ account: _msal.getAllAccounts()[0], scopes: GRAPH_SCOPES }); if (tr && tr.accessToken) _gToken = tr.accessToken; } catch (_) {}
+  if (!_gToken) return null;
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York';
+  const H = { 'Authorization': 'Bearer ' + _gToken, 'Prefer': 'outlook.timezone="' + tz + '"' };
+  const base = 'https://graph.microsoft.com/v1.0/me/calendars/' + encodeURIComponent(_OL_REPAIR_1130_CAL);
+  const pending = _OL_REPAIR_1130.filter(r => {
+    const l = getLead(r.l); if (!l) return false;
+    const a = (Array.isArray(l.appointments) ? l.appointments : []).find(x => x.id === r.a);
+    return !!(a && !a.date && !a.completedAt);
+  });
+  const found = [], gone = []; let retry = false;
+  for (const r of pending) {
+    try {
+      let evObj = null;
+      if (r.e) {
+        const resp = await fetch(base + '/events/' + encodeURIComponent(r.e) + '?$select=id,subject,start,isCancelled', { headers: H });
+        if (resp.ok) evObj = await resp.json();
+        else if (resp.status !== 404) { retry = true; continue; }
+      } else {
+        const resp = await fetch(base + '/calendarView?startDateTime=' + r.d + 'T00:00:00&endDateTime=' + r.d + 'T23:59:59&$select=id,subject,start,isCancelled&$top=100', { headers: H });
+        if (!resp.ok) { retry = true; continue; }
+        const hits = ((await resp.json()).value || []).filter(e => e && !e.isCancelled && String(e.subject || '').toLowerCase().indexOf(String(r.s).toLowerCase()) === 0);
+        if (hits.length === 1) evObj = hits[0];
+      }
+      const st = evObj && !evObj.isCancelled && evObj.start && evObj.start.dateTime;
+      if (st) found.push({ r, id: evObj.id, date: st.slice(0, 10), time: st.slice(11, 16) });
+      else gone.push(r);
+    } catch (e) { retry = true; }
+  }
+  if (found.length) {
+    const arr = getLeads(); let n = 0;
+    found.forEach(f => {
+      const i = arr.findIndex(l => l.id === f.r.l); if (i < 0) return;
+      const list = (Array.isArray(arr[i].appointments) ? arr[i].appointments : []).slice();
+      const ai = list.findIndex(x => x.id === f.r.a); if (ai < 0 || list[ai].date) return;
+      list[ai] = { ...list[ai], date: f.date, time: f.time, outlookEventId: f.id, outlookCalId: _OL_REPAIR_1130_CAL, outlookOwner: _OL_REPAIR_1130_OWNER };
+      arr[i].appointments = list;
+      _apptMirrorInstall(arr[i]);
+      arr[i].updatedAt = new Date().toISOString();
+      arr[i].jobNotes = (arr[i].jobNotes || []).concat([{
+        id: 'note-ol-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
+        text: `Restored: ${_apptLabel(list[ai].type).toLowerCase()} is back on ${f.date} ${f.time}. The "deleted" note from 11/30 was a false alarm (the CRM was opened in a browser with no scheduling calendar picked); the Outlook event was never deleted.`,
+        authorName: 'Outlook sync',
+        timestamp: new Date().toISOString()
+      }]);
+      n++;
+    });
+    if (n) {
+      saveLeads(arr);
+      try { if (S.page === 'jobs' && S.jobDetailId && typeof renderJobDetail === 'function') renderJobDetail(S.jobDetailId); } catch (_) {}
+    }
+  }
+  if (!retry) { try { localStorage.setItem(_OL_REPAIR_1130_KEY, new Date().toISOString()); } catch (_) {} }
+  const msg = `Schedule repair (11/30 false "deleted" notes): ${found.length} visit${found.length === 1 ? '' : 's'} put back from Outlook` +
+    (gone.length ? `; ${gone.length} not found in Outlook — check by hand: ${gone.map(r => r.l + ' (' + r.d + ')').join(', ')}` : '') +
+    (retry ? '; some could not be checked — will try again on the next sync' : '') + '.';
+  console.log('[GK] ' + msg);
+  if ((found.length || gone.length) && typeof toast === 'function') toast(msg, gone.length ? 'warning' : 'success', 20000);
+  return { restored: found.length, notFound: gone.length, retry };
+}
+
 // quiet=true is the timer path: no toast unless something actually changed.
 async function syncOutlookAppointments(quiet) {
   if (_olSyncRunning) return null;
   if (quiet && Date.now() - _olSyncLastRun < _OL_SYNC_MIN_GAP_MS) return null;
   if (typeof _graphFetch !== 'function') return null;
+  // crm-2026-12-01b: one-time repair of the 11/30 false "deleted" sweep (no-op once done).
+  try { await _olRepairFalseDeletes1130(); } catch (e) { console.warn('[GK] schedule repair failed (will retry):', e); }
 
   // Collect every booked appointment that carries an Outlook event id.
   // BACKFILL (2026-08-03): rows written before today never got the id — it
@@ -37082,13 +37560,47 @@ async function syncOutlookAppointments(quiet) {
   try {
     const from = new Date(); from.setDate(from.getDate() - _OL_SYNC_BACK_DAYS);   from.setHours(0,0,0,0);
     const to   = new Date(); to.setDate(to.getDate() + _OL_SYNC_FORWARD_DAYS);    to.setHours(23,59,59,0);
-    const tgt  = (typeof getSchedTargetCalendar === 'function') ? getSchedTargetCalendar() : null;
-    const base = tgt && tgt.id
-      ? `/me/calendars/${encodeURIComponent(tgt.id)}/calendarView`
-      : '/me/calendarView';
-    const path = `${base}?startDateTime=${encodeURIComponent(_olLocalIso(from))}` +
-                 `&endDateTime=${encodeURIComponent(_olLocalIso(to))}` +
-                 `&$select=id,subject,start,end,isCancelled&$top=250`;
+    let tgt  = (typeof getSchedTargetCalendar === 'function') ? getSchedTargetCalendar() : null;
+    // ⚠ FALSE "DELETED" — crm-2026-12-01b (Jon 12/1, Alicia Anthony GK-2026-6075085;
+    // 14 booked visits lost their dates at 4:57 PM on 11/30, and the same thing
+    // happened at 2:13 PM on 11/21). NOTHING was deleted in Outlook either time.
+    // The calendar this sync reads was whatever THIS BROWSER had picked in
+    // Settings → Scheduling (device-local). A browser with nothing picked — a new
+    // browser or profile, a phone, cleared site data — read the signed-in user's
+    // DEFAULT calendar, found none of the events (they live on "GreenKey Business
+    // Calendar"), and because that user really was their creator the owner guard
+    // let every one be cleared. Rules now:
+    //   1. Each appointment is looked for on the calendar IT was created on
+    //      (appt.outlookCalId), not on this browser's setting. All pages are read.
+    //   2. Absence from a listing is never enough. The event is then asked for by
+    //      id; only Outlook answering "not found" counts. If Outlook returns it
+    //      (it was outside the window), the appointment follows it instead.
+    //   3. Even then the date is cleared only if a second check ≥3 minutes later,
+    //      in the same tab, still says "not found".
+    //   4. A failed or unanswered request decides nothing.
+    // A browser with no calendar picked also adopts the calendar its own bookings
+    // already use, so new bookings from it stop landing on the personal calendar.
+    const _myU = (typeof _msal !== 'undefined' && _msal && (_msal.getAllAccounts()[0] || {}).username || '').toLowerCase();
+    const _calKey = id => id || '(default)';
+    const _myCalCount = {};
+    tracked.forEach(t => { if (_myU && t.appt.outlookOwner === _myU && t.calId) _myCalCount[t.calId] = (_myCalCount[t.calId] || 0) + 1; });
+    if (!(tgt && tgt.id)) {
+      const _best = Object.keys(_myCalCount).sort((a, b) => _myCalCount[b] - _myCalCount[a])[0];
+      if (_best) {
+        let _nm = '';
+        try { const c = await _graphFetch(`/me/calendars/${encodeURIComponent(_best)}?$select=name`); _nm = (c && c.name) || ''; } catch (_) {}
+        if (_nm && typeof saveSchedTargetCalendar === 'function') {
+          saveSchedTargetCalendar(_best, _nm);
+          tgt = { id: _best, name: _nm };
+          console.log('[GK] outlook sync: this browser had no scheduling calendar picked — adopted "' + _nm + '" from its own bookings');
+        }
+      }
+    }
+    const _calIds = new Set([ (tgt && tgt.id) || '' ]);
+    Object.keys(_myCalCount).forEach(id => _calIds.add(id));
+    const _range = `startDateTime=${encodeURIComponent(_olLocalIso(from))}` +
+                   `&endDateTime=${encodeURIComponent(_olLocalIso(to))}` +
+                   `&$select=id,subject,start,end,isCancelled&$top=250`;
 
     // _graphFetch returns PARSED JSON (or throws on !ok) — it is not a fetch
     // Response. The old `resp.ok` check here was always false on the parsed
@@ -37098,12 +37610,59 @@ async function syncOutlookAppointments(quiet) {
     // times in UTC, and the "Outlook wins" move rewrote 14:30 ET as 18:30 —
     // every synced move silently shifted the appointment by the UTC offset.
     const _syncTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York';
-    let data = null;
-    try { data = await _graphFetch(path, { headers: { 'Prefer': 'outlook.timezone="' + _syncTz + '"' } }); }
-    catch (e) { console.warn('[GK] outlook sync: calendarView failed', e); return null; }
-    const items = (data && data.value) || [];
+    const _tzHdr = { 'Prefer': 'outlook.timezone="' + _syncTz + '"' };
     const byId = new Map();
-    items.forEach(ev => { if (ev && ev.id) byId.set(ev.id, ev); });
+    const _calRead = {};        // calendar key → true once EVERY page of it was read
+    for (const cid of _calIds) {
+      let next = (cid ? `/me/calendars/${encodeURIComponent(cid)}/calendarView` : '/me/calendarView') + '?' + _range;
+      let pages = 0, okAll = true;
+      while (next && pages < 20) {
+        let data = null;
+        try { data = await _graphFetch(next, { headers: _tzHdr }); }
+        catch (e) { console.warn('[GK] outlook sync: calendarView failed for', _calKey(cid).slice(-12), e); okAll = false; break; }
+        ((data && data.value) || []).forEach(ev => { if (ev && ev.id) byId.set(ev.id, ev); });
+        next = (data && data['@odata.nextLink']) || null;
+        pages++;
+      }
+      if (next) okAll = false;                 // more pages than we were willing to read
+      _calRead[_calKey(cid)] = okAll;
+    }
+    // Nothing could be read at all (offline, Graph down) — same as before: do nothing.
+    if (!Object.keys(_calRead).some(k => _calRead[k])) return null;
+
+    // Rule 2 + 3: ask Outlook directly about every event that was not in a listing.
+    const _confirmedGone = new Set();
+    let _directChecks = 0;
+    for (const t of tracked) {
+      if (byId.has(t.evId)) { delete _olMissingSeen[t.evId]; continue; }
+      if (!_myU || t.appt.outlookOwner !== _myU) continue;          // only the creator may conclude anything
+      if (!_calRead[_calKey(t.calId)]) continue;                    // its own calendar was not fully read
+      if (_directChecks >= _OL_DIRECT_CHECK_MAX) break;
+      _directChecks++;
+      let st = 0, evObj = null;
+      try {
+        const u = 'https://graph.microsoft.com/v1.0' + (t.calId
+          ? `/me/calendars/${encodeURIComponent(t.calId)}/events/${encodeURIComponent(t.evId)}`
+          : `/me/events/${encodeURIComponent(t.evId)}`) + '?$select=id,subject,start,end,isCancelled';
+        const r = await fetch(u, { headers: { 'Authorization': 'Bearer ' + _gToken, ..._tzHdr } });
+        st = r.status;
+        if (r.ok) evObj = await r.json();
+      } catch (e) { st = 0; }
+      if (evObj && evObj.id) {
+        byId.set(t.evId, evObj);                                    // it exists — follow it
+        delete _olMissingSeen[t.evId];
+        console.log('[GK] outlook sync: event not in the listing but Outlook has it — kept:', (evObj.subject || '').slice(0, 60));
+      } else if (st === 404) {
+        const first = _olMissingSeen[t.evId];
+        if (!first) {
+          _olMissingSeen[t.evId] = Date.now();
+          console.warn('[GK] outlook sync: Outlook says an event is gone — will re-check before changing anything:', t.lead.id, t.appt.date);
+        } else if (Date.now() - first >= _OL_MISSING_CONFIRM_MS) {
+          _confirmedGone.add(t.evId);
+        }
+      }
+      // any other answer (401/403/429/5xx/offline) decides nothing
+    }
 
     const inWindow = d => {
       if (!d) return false;
@@ -37137,11 +37696,13 @@ async function syncOutlookAppointments(quiet) {
         // a missing one may only be trusted by the account that created it.
         // Rows with no recorded owner (pre-8/4) are never cleared on absence.
         if (!ev) {
-          const _myU = (typeof _msal !== 'undefined' && _msal && (_msal.getAllAccounts()[0] || {}).username || '').toLowerCase();
           if (!appt.outlookOwner || !_myU || appt.outlookOwner !== _myU) return;
+          // crm-2026-12-01b: only when Outlook itself said "not found", twice.
+          if (!_confirmedGone.has(evId)) return;
+          delete _olMissingSeen[evId];
         }
         list[ai] = { ...list[ai], date: '', time: '', outlookEventId: '', outlookCalId: '', outlookOwner: '' };
-        notes.push(`Outlook event for the ${_apptLabel(appt.type).toLowerCase()} on ${appt.date} was ${ev ? 'cancelled' : 'deleted'}. Back in the scheduler queue — rebook it.`);
+        notes.push(`Outlook event for the ${_apptLabel(appt.type).toLowerCase()} on ${appt.date}${appt.time ? ' ' + appt.time : ''} was ${ev ? 'cancelled' : 'deleted'}. Back in the scheduler queue — rebook it.` + (ev ? '' : ` (Outlook confirmed it is gone — checked twice under ${_myU}.)`));
         missing++;
       } else {
         const startStr = (ev.start && ev.start.dateTime) || '';
@@ -39448,6 +40009,7 @@ async function _hydrateSmsMedia(container){
 // media URLs already filed), so a picture is filed once and only once, even
 // across devices and repeated polls.
 const _smsPhotoFilingInFlight = new Set();
+const _smsVidRetryAt = {};   // Twilio media URL → earliest time to retry filing a video whose upload failed
 function _blobToFileAndDataUrl(blob, name) {
   return new Promise((resolve, reject) => {
     const f = new File([blob], name, { type: blob.type || 'image/jpeg' });
@@ -39474,8 +40036,9 @@ async function _fileInboundSmsPhotos(leadId, msgs) {
       const u = (it && it.url) ? String(it.url) : '';
       if (!u || !/twilio\.com/i.test(u)) continue;
       const ct = (it && it.contentType) ? String(it.contentType) : '';
-      if (ct && !/^image\//i.test(ct)) continue;
+      if (ct && !/^(image|video)\//i.test(ct)) continue;      // crm-2026-12-01a: videos are filed too
       if (filed.includes(u) || _smsPhotoFilingInFlight.has(u)) continue;
+      if ((_smsVidRetryAt[u] || 0) > Date.now()) continue;     // a video upload failed recently — wait
       pending.push({ url: u, ts: m.created_at });
     }
   }
@@ -39502,9 +40065,39 @@ async function _fileInboundSmsPhotos(leadId, msgs) {
         { headers: { 'Authorization': 'Bearer ' + token } });
       if (!r.ok) throw new Error('media ' + r.status);
       const blob = await r.blob();
-      if (blob.type && !/^image\//i.test(blob.type)) { _smsPhotoFilingInFlight.delete(u); continue; }
+      if (blob.type && !/^(image|video)\//i.test(blob.type)) { _smsPhotoFilingInFlight.delete(u); continue; }
       const d = item.ts ? new Date(item.ts) : new Date();
       const stamp = isNaN(d.getTime()) ? String(Date.now()) : d.toISOString().slice(0,16).replace('T',' ').replace(/:/g,'-');
+      // crm-2026-12-01a: a texted VIDEO goes to the job's Site Photos & Videos
+      // through the SharePoint-only path, and is marked filed only once
+      // SharePoint has it (a failed upload is retried on a later pass).
+      if (/^video\//i.test(blob.type || '')) {
+        let vext = ((blob.type || '').split('/')[1] || 'mp4').split(';')[0].toLowerCase();
+        vext = vext.replace('3gpp2', '3g2').replace('3gpp', '3gp').replace('quicktime', 'mov').replace('x-m4v', 'm4v').replace(/[^a-z0-9]/g, '') || 'mp4';
+        const vfile = new File([blob], 'Text video ' + stamp + '.' + vext, { type: blob.type });
+        const _v = addVideoRecord(leadId, 'site', vfile, { source: 'sms', mediaUrl: u });
+        const _ok = await _v.done;
+        if (!_ok) {
+          _filesCache = _filesCache.filter(x => x !== _v.rec);       // no dead tile — it is retried from the text thread
+          delete _vidUp[_v.rec.id];
+          _smsVidRetryAt[u] = Date.now() + 5 * 60 * 1000;
+          console.warn('[GK] Texted video did not reach SharePoint; will retry in 5 min:', u);
+          continue;
+        }
+        const _arrV = getLeads();
+        const _idxV = _arrV.findIndex(l => l.id === leadId);
+        if (_idxV >= 0) {
+          if (!Array.isArray(_arrV[_idxV].smsPhotosFiled)) _arrV[_idxV].smsPhotosFiled = [];
+          if (!_arrV[_idxV].smsPhotosFiled.includes(u)) {
+            _arrV[_idxV].smsPhotosFiled.push(u);
+            _arrV[_idxV].updatedAt = new Date().toISOString();
+            saveLeads(_arrV);
+          }
+        }
+        filed.push(u);
+        anyFiled = true;
+        continue;
+      }
       let ext = (blob.type && blob.type.split('/')[1]) ? blob.type.split('/')[1].toLowerCase() : 'jpg';
       if (ext === 'jpeg') ext = 'jpg';
       const name = 'Text photo ' + stamp + '.' + ext;
