@@ -1314,7 +1314,7 @@
       <!-- BUILD LABEL — BUMP THE TEXT ON EVERY PUSH (new date, or bump the letter for a same-day push).
            GitHub Pages can lag a push by a few minutes; this chip is how you know the deploy landed.
            If the chip doesn't show the expected build after Ctrl+F5, you're still on the old deploy. -->
-      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-01b</span>
+      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-01e</span>
       <div class="tright">
         <div class="swrap">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l3.5 3.5"/></svg>
@@ -1799,10 +1799,13 @@ const JOB_TYPES = [
   {id:'circuit-replacement', label:'Circuit Replacement (no permit)',description:'Re-pull existing circuit / re-gauge',   qqEnabled:false, permitDefault:0,   permitQmerit:0,   noPermit:true, retired:true, category:'Branch Circuit'},
 
   // Panel & service work
+  // crm-2026-12-01e (Jon): the in-person inspection is priced as JOB LABOR now
+  // (3 h x $100, see INSP_SUPPORT) and the panel-replacement permit is back to the
+  // standard $200 / $250. What follows is the note from when it lived in the permit:
   // Panel replacement permit is $500 (2026-06-12): covers the required
   // return trip for final inspection, which frequently burns half a day
   // waiting on the inspector.
-  {id:'panel-replacement',   label:'Panel Replacement',             description:'Swap panel, same service size',          qqEnabled:true,  permitDefault:500, permitQmerit:500, category:'Panel & Service'},
+  {id:'panel-replacement',   label:'Panel Replacement',             description:'Swap panel, same service size',          qqEnabled:true,  permitDefault:200, permitQmerit:250, category:'Panel & Service'},
   {id:'service-upgrade',     label:'Service Upgrade',               description:'Upgrade existing service amperage',      qqEnabled:false, permitDefault:200, permitQmerit:250, detailedTemplate:'service-upgrade', category:'Panel & Service'},
   {id:'new-service',         label:'New Service Install',           description:'New utility service entrance + meter',   qqEnabled:false, permitDefault:200, permitQmerit:250, detailedTemplate:'new-service',     category:'Panel & Service'},
   {id:'subpanel',            label:'Subpanel / Feeder',             description:'Add a subpanel — beside the main panel for space, or in a detached structure', qqEnabled:false, permitDefault:200, permitQmerit:250, detailedTemplate:'subpanel', category:'Panel & Service'},
@@ -1911,9 +1914,64 @@ function getJobType(id){ return JOB_TYPES.find(t => t.id === id) || null; }
 // Driven by the job-type registry, so per-type permits (e.g. panel
 // replacement $500) apply everywhere. Special jurisdiction never LOWERS a
 // type's permit. noPermit types → $0.
+// ── IN-PERSON INSPECTION SUPPORT = JOB LABOR (crm-2026-12-01e) ──
+// Jon, 12/1: "Lets just include in person inspection support as job labor rather
+// than permitting. That way it doesn't raise flags and lead to discussions. I think
+// that using $300 for in person inspections is appropriate. They almost always end
+// up in me waiting for hours for the inspector to arrive. I'd leave the stafford
+// and spotsy permit costs at $500 though. Those counties require an in person
+// inspection regardless of scope and they are a long drive away." Confirmed:
+//   1. Stafford / Spotsylvania: $500 permit on every job and NO $300 on top.
+//   2. The $300 applies to every job type GreenKey attends the inspection for
+//      (INSP_PRESENCE_TYPES: panel replacement, new service, service upgrade, V2H,
+//      battery). On the last four that is a $300 increase — it was unpriced before.
+//   3. Entered as 3 h x $100 (one tech).
+// HOW: Quick Quote panel replacement adds it to labor & materials
+// (_onQQChange_PanelReplacement, stored as qq.panelInspSupport). A Detailed quote
+// gets ONE labor line, added once (_inspSeedLabor) — delete it and it stays deleted.
+// ⚠ ONLY quotes created on this build or later carry it (q.inspLaborV). A quote
+// saved before it is never re-priced: an old panel-replacement quote keeps its $500
+// permit (legacy branch in defaultPermitFee) and gets no labor line.
+// ⚠ The line is found by its DESCRIPTION ("Inspection support…") — the labor rows
+// are re-read from the screen and keep only description / hours / rate.
+const INSP_SUPPORT = { hours: 3, rate: 100, desc: 'Inspection support — 1 tech' };
+const INSP_LABOR_SINCE = '2026-12-02T03:00:00.000Z';   // 10 PM ET 12/1/2026 — quotes created before this were priced the old way
+function _inspSupportApplies(q){
+  return !!(q && q.inspLaborV && INSP_PRESENCE_TYPES.includes(q.jobType) && !q.specialJurisdiction);
+}
+function _inspSupportAmt(q){ return _inspSupportApplies(q) ? INSP_SUPPORT.hours * INSP_SUPPORT.rate : 0; }
+function _isInspLaborLine(l){ return !!l && /^inspection support/i.test(String(l.desc || '').trim()); }
+// Detailed quote: add the labor line once; take it back off if the job turns out to
+// be in Stafford / Spotsylvania (the $500 permit there already covers the trip).
+function _inspSeedLabor(q){
+  try{
+    if (!q || !q.inspLaborV || !q.id) return q;
+    if (typeof quoteLocked === 'function' && quoteLocked(q)) return q;
+    const ll = _laborLines(q).map(l => ({ ...l }));
+    const at = ll.findIndex(_isInspLaborLine);
+    if (_inspSupportApplies(q)) {
+      if (q.inspLaborSeeded) return q;
+      if (at < 0) ll.push({ desc: INSP_SUPPORT.desc, hours: INSP_SUPPORT.hours, rate: INSP_SUPPORT.rate });
+      upsertQuote({ ...q, laborLines: ll, inspLaborSeeded: true });
+      return getQuote(q.id) || q;
+    }
+    // No longer applies. Remove the line only if it is still exactly what was seeded.
+    if (q.inspLaborSeeded && at >= 0 && INSP_PRESENCE_TYPES.includes(q.jobType) && q.specialJurisdiction
+        && parseFloat(ll[at].hours) === INSP_SUPPORT.hours && parseFloat(ll[at].rate) === INSP_SUPPORT.rate) {
+      ll.splice(at, 1);
+      if (!ll.length) ll.push({ desc: '', hours: 0, rate: 160 });
+      upsertQuote({ ...q, laborLines: ll, inspLaborSeeded: false });
+      return getQuote(q.id) || q;
+    }
+  }catch(e){ console.warn('[GK] inspection-support labor seed skipped:', e); }
+  return q;
+}
 function defaultPermitFee(q){
   const t = getJobType(q?.jobType);
   if (t && t.noPermit) return 0;
+  // crm-2026-12-01e: a panel-replacement quote SAVED before the inspection moved to
+  // labor keeps the $500 it was priced with (it has no inspection labor to replace it).
+  if (q && q.id && q.inspLaborV === undefined && q.jobType === 'panel-replacement' && q.createdAt && String(q.createdAt) < INSP_LABOR_SINCE) return 500;
   // crm-2026-10-03a: EV swap / add-on-existing-circuit install types reuse a circuit
   // that is already permitted → no permit. Without this the Permit box re-rendered
   // the type default ($200) after the type change zeroed it, and the NEXT edit on
@@ -6697,7 +6755,11 @@ function startQuoteBuilder(){
   // job was the "no permit panel swap" bug (fixed 2026-06-12).
   const _jt = (typeof getJobType === 'function') ? getJobType(lead.jobType) : null;
   const _typePermit = defaultPermitFee({ jobType: lead.jobType, source: lead.source, specialJurisdiction: lead.specialJurisdiction });
-  const _defaultPermit = (_jt && _jt.noPermit) ? 0 : Math.max(lead.permitFee || 0, _typePermit);
+  // crm-2026-12-01e: a panel-replacement LEAD saved before today carries the old
+  // $500 type default. Outside Stafford / Spotsylvania that $500 was the inspection
+  // trip, which is labor now — so it must not raise the permit back to $500.
+  const _leadPermit = (lead.jobType === 'panel-replacement' && !lead.specialJurisdiction && Number(lead.permitFee) === 500) ? 0 : (lead.permitFee || 0);
+  const _defaultPermit = (_jt && _jt.noPermit) ? 0 : Math.max(_leadPermit, _typePermit);
   const nq={
     id:'qt-'+Date.now(), leadId, customerId:lead.customerId, source:lead.source, jobType:lead.jobType,
     type:qtype, status:'draft', permitFee: _defaultPermit,
@@ -6707,6 +6769,7 @@ function startQuoteBuilder(){
     scope:'', inclusions:'', exclusions:'', notes:'', quoteTotal:0,
     paymentBuffer:_defaultBuffer,
     qmeritPartnerOn: lead.source==='Qmerit',   // crm-2026-11-22a — new Qmerit quotes carry the 5% fee recovery
+    inspLaborV: 1,                             // crm-2026-12-01e — in-person inspection support is priced as labor on this quote
     contingentOnUtility: _isUtilityNew,
     utilityDelayed:      _isUtilityNew,
     billToCustomerId:    _autoBillTo,
@@ -6802,7 +6865,11 @@ function startRecoverQuote() {
   }
   const _jt = (typeof getJobType === 'function') ? getJobType(lead.jobType) : null;
   const _typePermit = defaultPermitFee({ jobType: lead.jobType, source: lead.source, specialJurisdiction: lead.specialJurisdiction });
-  const _defaultPermit = (_jt && _jt.noPermit) ? 0 : Math.max(lead.permitFee || 0, _typePermit);
+  // crm-2026-12-01e: a panel-replacement LEAD saved before today carries the old
+  // $500 type default. Outside Stafford / Spotsylvania that $500 was the inspection
+  // trip, which is labor now — so it must not raise the permit back to $500.
+  const _leadPermit = (lead.jobType === 'panel-replacement' && !lead.specialJurisdiction && Number(lead.permitFee) === 500) ? 0 : (lead.permitFee || 0);
+  const _defaultPermit = (_jt && _jt.noPermit) ? 0 : Math.max(_leadPermit, _typePermit);
   const nq = {
     id: qid,                  // ← USER-SUPPLIED ID, the whole point of this function
     leadId, customerId: lead.customerId, source: lead.source, jobType: lead.jobType,
@@ -7825,7 +7892,7 @@ function _renderPanelGroundingSection(q) {
 }
 // 30b: breakdown text is rebuilt on every change (it used to freeze at the
 // breaker count the form was opened with — showed "× 12" with 36 typed).
-function _panelBreakdownHtml(breakerCount, serviceAmps) {
+function _panelBreakdownHtml(breakerCount, serviceAmps, q) {
   const p = getQQPricing();
   const hw = (serviceAmps || 200) >= 200 ? p.panelHardware200A : p.panelHardware100A;
   const perB = p.panelReplacePerBreaker || 0;
@@ -7833,7 +7900,9 @@ function _panelBreakdownHtml(breakerCount, serviceAmps) {
     (perB ? `Per-breaker re-termination <em>(labour only)</em>: <strong>$${perB}</strong> × ${breakerCount} = $${(perB * breakerCount).toLocaleString()}.<br>` : '') +
     `Replacement breakers: <strong>$${p.panelBreakerEach}</strong> each × ${breakerCount} + 30% = $${Math.round(breakerCount * p.panelBreakerEach * 1.3).toLocaleString()} <em>(blended: singles, tandems and 2-poles)</em>.<br>` +
     `Panel + main breaker + ground bar kit: $${hw} + 30% = $${Math.round(hw * 1.3).toLocaleString()}.<br>` +
-    `Whole-home surge protector: <strong>$${p.panelSurgeProtector}</strong> (default-included; uncheck below to remove).`;
+    `Whole-home surge protector: <strong>$${p.panelSurgeProtector}</strong> (default-included; uncheck below to remove).` +
+    (_inspSupportAmt(q) ? `<br>In-person inspection support: <strong>$${_inspSupportAmt(q)}</strong> (one tech, ${INSP_SUPPORT.hours} h × $${INSP_SUPPORT.rate} — in labor, not the permit).`
+      : (q && q.inspLaborV && q.specialJurisdiction ? `<br>In-person inspection: covered by the $500 ${escHtml(q.jurisdiction || 'county')} permit — no labor added.` : ''));
 }
 // crm-2026-11-06a (Jon, Ewers panel quote): ticking "Upgrade circuits to AFCI/GFCI"
 // only recalculated — the count box stayed DISABLED (rendered that way when the
@@ -7890,7 +7959,7 @@ function _renderQQ_PanelReplacement(q) {
     <div class="qq-section">
       <div class="qq-title">Pricing Breakdown</div>
       <div id="qq-panel-breakdown" style="font-size:11.5px;color:var(--text-muted);line-height:1.55">
-        ${_panelBreakdownHtml(breakerCount, serviceAmps)}
+        ${_panelBreakdownHtml(breakerCount, serviceAmps, q)}
       </div>
     </div>
     <div class="qq-section">
@@ -9360,7 +9429,7 @@ function _onQQChange_PanelReplacement(qid) {
   if (_wbFtEl) _wbFtEl.disabled = !groundPatch.panelWaterBond;
   const _gc = _panelGroundingCost(groundPatch);
   const _gcEl = document.getElementById('qq-panel-ground-calc'); if (_gcEl) _gcEl.value = '$' + _gc.total.toFixed(2);
-  const _bdEl = document.getElementById('qq-panel-breakdown'); if (_bdEl) _bdEl.innerHTML = _panelBreakdownHtml(breakerCount, serviceAmps);
+  const _bdEl = document.getElementById('qq-panel-breakdown'); if (_bdEl) _bdEl.innerHTML = _panelBreakdownHtml(breakerCount, serviceAmps, q);
 
   let lm = installOverride!=null && !isNaN(installOverride) ? installOverride : p.panelReplaceBase;
   lm += breakerCount * p.panelReplacePerBreaker;
@@ -9379,10 +9448,15 @@ function _onQQChange_PanelReplacement(qid) {
 
   lm += difficultyFee;
   lm += travelAdder;
+  // crm-2026-12-01e: in-person inspection support — labor, not permit (0 on a
+  // quote saved before this build, and 0 in Stafford / Spotsylvania).
+  const inspSupport = _inspSupportAmt(q);
+  lm += inspSupport;
 
   if (lmOverride!=null && !isNaN(lmOverride)) lm = lmOverride;
 
   _finalizeQQTotals(q, lm, {
+    panelInspSupport: inspSupport,
     panelBrand: brand,
     panelSlots: slots,
     panelBreakerCount: breakerCount,
@@ -10035,7 +10109,10 @@ function autoInclusions(q){
   }
   // 28c: service-work defaults (Jonathan, 2026-08-29: "It is time consuming to
   // come up with them after the fact"). A starting point, edited on the quote.
-  if (_keys.has('service-upgrade') || _keys.has('new-service')) {
+  // crm-2026-12-01c: a new service built with the entry card lists what THAT card priced.
+  const _nsvInc = _keys.has('new-service') ? (((q.lines||[]).find(l=>l&&l.header&&l.nsv)||{}).nsv || null) : null;
+  if (_nsvInc) _nsvInclusions(_nsvInc).forEach(t => lines.push('• ' + t));
+  if (_keys.has('service-upgrade') || (_keys.has('new-service') && !_nsvInc)) {
     lines.push('• New meter base, service-entrance conductors, and main panel with main breaker');
     lines.push('• Grounding electrode system and bonding to current code');
     lines.push('• Re-termination of all existing branch circuits to the new panel');
@@ -10181,7 +10258,7 @@ const SCOPE_TEMPLATES = {
     lines:[ {desc:'Load center (panel) + main breaker',qty:1,unit:'each',unitCost:280,markup:30},
             {desc:'Type 2 whole-home surge protector',qty:1,unit:'each',unitCost:120,markup:40},
             {desc:'Breaker re-termination labor allowance',qty:1,unit:'per job',unitCost:0,markup:0} ] },
-  'new-service': { label:'New Service Install',
+  'new-service': { label:'New Service Install', card:'newservice',
     scope:'Install a new utility service entrance and meter, including service mast/lateral, meter base, main panel, and grounding, coordinated with the utility. All work is performed to NEC and local code.',
     lines:[ {desc:'Meter base + main panel',qty:1,unit:'each',unitCost:300,markup:30},
             {desc:'Service mast / lateral materials',qty:1,unit:'per job',unitCost:200,markup:30},
@@ -10758,6 +10835,371 @@ function addSubpanelToQuote(qid){
   onDQChange(qid);
   toast(msg, warn?'warning':'success');
 }
+// ══════════════════════════════════════════════════════
+// ── NEW SERVICE ENTRY CARD (crm-2026-12-01c) ──
+// Jon, 12/1: "there are good tools for quick estimation of panel replacements,
+// subpanels, etc, but there isn't a good quick tool for new service. Typically
+// new service is going to be in a detached garage [on a house it would be a
+// service upgrade] … mount the meter and mast or conduit as directed by the
+// utility company, install the panel, wire between the two, install two ground
+// rods with bare copper. Then service inspection. Then the utility company
+// schedules the connection. Then we move any existing loads to the new panel and
+// divorce the old from the house. For masts, we use 2" rigid with a weatherhead
+// and for underground we may install pvc into the ground. Both should have the
+// ability to add additional to them based on complexity. For example, a mast
+// through a slate roof."
+// Same shape as the sub-panel card: a few answers → material lines + labor lines
+// + the scope paragraph, all editable afterwards. The heading row stores the
+// answers (header.nsv); generated lines carry nsvGroup = the heading id so ✎ Edit
+// rebuilds exactly those.
+// ⚠ CODE BASIS (checked 12/1/2026 — Virginia is on the 2021 USBC = 2020 NEC; the
+// 2024 codes are scheduled for late 2027). NEC 230.85 (outdoor emergency
+// disconnect) is written "for one- and two-family dwelling units" and 230.67
+// (surge protector) for "services supplying dwelling units". A detached garage
+// with no living space is not a dwelling unit, so neither is priced. The card
+// asks about living space: Yes adds the surge protector and warns about 230.85.
+// ⚠ CONDUCTORS. The 83 % dwelling rule (310.12) does NOT apply to a garage
+// service. Sizes here are aluminum at 75 °C with the next-size-up breaker rule
+// (240.4(B) via 230.90(A) Ex. 2): 100 A → #2 (90 A), 150 A → 2/0 (135 A),
+// 200 A → 4/0 (180 A). That is valid only while the CALCULATED load is at or
+// under the conductor ampacity — true for any ordinary garage; the card says so.
+// ⚠ UNIT COSTS — STARTING POINTS. From the CRM's own tables: 200 A panel $250
+// (Jon), 100 A main-breaker panels, 4/0 Al XHHW $1.31/ft and 4/0-4/0-2/0 Al SEU
+// $3.31/ft (Capital Electric 4/23), ground rod + clamp $22.06, #6 bare $0.86/ft,
+// 1-pole Homeline breaker $7.61. EVERYTHING ELSE IS AN ESTIMATE, NOT FROM A
+// TICKET: 2" rigid, weatherhead, hub, roof flashing, mast straps, 150 A panels,
+// outdoor 200 A panel, #2 and 2/0 Al XHHW / SEU, PVC and its fittings, meter base
+// (only when the utility does not supply it), intersystem bonding bridge, and
+// every COMPLEXITY preset amount. A line whose description exactly matches a
+// Materials Library name takes the library price.
+const NEWSERVICE_PRICING = {
+  panel:{ indoor:{100:150,150:220,200:250}, outdoor:{100:200,150:290,200:330} }, panelMarkup:35,
+  spaces:{100:'20-space',150:'30-space',200:'40-space'},
+  xhhwAl:{100:['#2',0.55],150:['2/0',0.95],200:['4/0',1.31]},
+  seuAl:{100:['2-2-4',1.60],150:['2/0-2/0-1',2.60],200:['4/0-4/0-2/0',3.31]},
+  wireMarkup:30,
+  rigid2:8.50, weatherhead:18, hub:16, mastStraps:14, roofFlashing:22,
+  pvc:{'2"':4.50,'2½"':6.40,'3"':8.20}, pvcFittings:{'2"':48,'2½"':62,'3"':78},
+  meterBase:{100:60,150:85,200:85},
+  nipple:28,                        // 2" nipple, locknuts, bushings — meter back-to-back with the panel
+  groundRod:22.06, bareCu6:0.86, gecFt:20, bondBridge:12,
+  surge:120, surgeMarkup:40,
+  branchBreaker:7.61, misc:50,
+  hoursInstall:{oh:8, ug:7}, hoursReturnBase:2, hoursReturnPerCircuit:0.25,
+  // Complexity presets — the dollar amount fills the box and can be typed over.
+  cx:{
+    oh:[ ['none','None — standard mast',0,''],
+         ['slate','Mast through a slate roof',600,'The mast passes through a slate roof; the slate is cut and the penetration is flashed and sealed.'],
+         ['metal','Mast through a metal roof',300,'The mast passes through a metal roof; the penetration is flashed and sealed.'],
+         ['tile','Mast through a tile roof',600,'The mast passes through a tile roof; the penetration is flashed and sealed.'],
+         ['tall','Tall mast — bracing / guy required',250,'The mast is braced as required for its height.'],
+         ['other','Other — describe below',0,''] ],
+    ug:[ ['none','None — standard conduit',0,''],
+         ['rock','Rock or heavy roots',300,''],
+         ['hard','Under a driveway or walkway',450,'The conduit passes under a paved surface.'],
+         ['long','Long or multi-bend conduit run',200,''],
+         ['other','Other — describe below',0,''] ]
+  }
+};
+function _nsvCx(type,key){ const L=NEWSERVICE_PRICING.cx[type==='ug'?'ug':'oh']; return L.find(c=>c[0]===key)||L[0]; }
+function _nsvReturnDefault(circ, existing){ const P=NEWSERVICE_PRICING; return existing ? Math.round((P.hoursReturnBase + P.hoursReturnPerCircuit*circ)*2)/2 : 0; }
+function _nsvNorm(o){
+  o=o||{};
+  const P=NEWSERVICE_PRICING;
+  const num=(v,f)=>{ const n=parseFloat(v); return (isNaN(n)||n<0)?f:n; };
+  const type = o.type==='ug'?'ug':'oh';
+  const amps=[100,150,200].includes(parseInt(o.amps))?parseInt(o.amps):200;
+  const existing = o.existing===false||o.existing==='no' ? false : true;
+  const circ=Math.min(42,Math.round(num(o.circ, existing?4:0)));
+  const cxKey=_nsvCx(type,o.cx)[0];
+  return { v:1, type, amps,
+    env:o.env==='outdoor'?'outdoor':'indoor',
+    mastFt:Math.round(num(o.mastFt,10)),
+    roof:['through','wall'].includes(o.roof)?o.roof:'through',
+    pvcSize:['2"','2½"','3"'].includes(o.pvcSize)?o.pvcSize:'2"',
+    pvcFt:Math.round(num(o.pvcFt,10)),
+    trenchFt:Math.round(num(o.trenchFt,0)), trench:o.trench==='machine'?'machine':'hand',
+    m2p:['nipple','seu'].includes(o.m2p)?o.m2p:'nipple', m2pFt:Math.round(num(o.m2pFt,10)),
+    meter:o.meter==='gk'?'gk':'utility',
+    living:o.living===true||o.living==='yes',
+    existing, circ,
+    cx:cxKey, cxAmt:Math.round(num(o.cxAmt,_nsvCx(type,cxKey)[2])), cxNote:String(o.cxNote||'').trim().slice(0,200),
+    hours:num(o.hours,P.hoursInstall[type]), hours2:num(o.hours2,_nsvReturnDefault(circ,existing)),
+    utility:String(o.utility||'').trim().slice(0,60),
+    where:String(o.where||'').trim().slice(0,160) };
+}
+function _nsvRead(){
+  const g=id=>document.getElementById(id);
+  return _nsvNorm({ type:g('nsv-type')?.value, amps:g('nsv-amps')?.value, env:g('nsv-env')?.value,
+    mastFt:g('nsv-mastft')?.value, roof:g('nsv-roof')?.value, pvcSize:g('nsv-pvcsize')?.value, pvcFt:g('nsv-pvcft')?.value,
+    trenchFt:g('nsv-tft')?.value, trench:g('nsv-tm')?.value, m2p:g('nsv-m2p')?.value, m2pFt:g('nsv-m2pft')?.value,
+    meter:g('nsv-meter')?.value, living:g('nsv-living')?.value, existing:g('nsv-existing')?.value, circ:g('nsv-circ')?.value,
+    cx:g('nsv-cx')?.value, cxAmt:g('nsv-cxamt')?.value, cxNote:g('nsv-cxnote')?.value,
+    hours:g('nsv-hours')?.value, hours2:g('nsv-hours2')?.value, utility:g('nsv-utility')?.value, where:g('nsv-where')?.value });
+}
+function _nsvTrenchCost(o){ return (o.type==='ug' && o.trenchFt>0 && typeof _spkTrenchCost==='function') ? _spkTrenchCost({trenchFt:o.trenchFt,trench:o.trench}) : 0; }
+function _nsvCxLabel(o){
+  const c=_nsvCx(o.type,o.cx);
+  if(o.cx==='none') return '';
+  return (o.cx==='other' ? (o.cxNote||'additional work') : c[1].replace(/ — .*/,'')) ;
+}
+function _nsvBuildLines(o, gid, stamp){
+  o=_nsvNorm(o);
+  const P=NEWSERVICE_PRICING, out=[];
+  const add=(desc,qty,unit,unitCost,markup)=>{ if(qty>0) out.push({desc,qty,unit,unitCost,markup}); };
+  const x=P.xhhwAl[o.amps], su=P.seuAl[o.amps];
+  if(o.meter==='gk') add(`${o.amps>=150?200:100}A meter base (socket)`,1,'each',P.meterBase[o.amps],P.panelMarkup);
+  if(o.type==='oh'){
+    add('2" rigid steel conduit (service mast) — per ft',Math.max(10,Math.ceil(o.mastFt/10)*10),'per foot',P.rigid2,P.wireMarkup);
+    add('2" service weatherhead',1,'each',P.weatherhead,P.wireMarkup);
+    add('2" meter hub',1,'each',P.hub,P.wireMarkup);
+    add('Mast straps and mounting hardware',1,'per job',P.mastStraps,P.wireMarkup);
+    if(o.roof==='through') add('Roof flashing boot for 2" mast',1,'each',P.roofFlashing,P.wireMarkup);
+    // three conductors, mast length + 3 ft of drip loop / make-up each
+    add(`${x[0]} XHHW-2 aluminum service-entrance conductors (in the mast) — per ft`,(o.mastFt+3)*3,'per foot',x[1],P.wireMarkup);
+  } else {
+    add(`${o.pvcSize} Schedule 80 PVC conduit (utility service riser) — per ft`,Math.max(10,Math.ceil(o.pvcFt/10)*10),'per foot',P.pvc[o.pvcSize],P.wireMarkup);
+    add(`${o.pvcSize} PVC fittings — sweep 90, expansion joint, adapter, straps`,1,'per job',P.pvcFittings[o.pvcSize],P.wireMarkup);
+    const tc=_nsvTrenchCost(o);
+    if(tc>0) add(o.trench==='machine'
+      ? `Trenching — rented trencher, approx. ${o.trenchFt} ft (rental, dig, backfill, rough grade)`
+      : `Trenching — hand dig, approx. ${o.trenchFt} ft (dig, backfill, rough grade)`,1,'per job',tc,0);
+  }
+  if(o.cx!=='none' && o.cxAmt>0) add(`${o.type==='oh'?'Service mast':'Underground conduit'} — added complexity: ${_nsvCxLabel(o)}`,1,'per job',o.cxAmt,0);
+  add(`Square D Homeline ${o.amps}A main-breaker panel (${P.spaces[o.amps]}), ${o.env==='outdoor'?'NEMA 3R outdoor':'NEMA 1 indoor'}`,1,'each',P.panel[o.env][o.amps],P.panelMarkup);
+  if(o.m2p==='seu') add(`${su[0]} aluminum SEU service-entrance cable (meter to panel) — per ft`,o.m2pFt,'per foot',su[1],P.wireMarkup);
+  else {
+    add('2" nipple, locknuts and bushings (meter to panel, back to back)',1,'per job',P.nipple,P.wireMarkup);
+    add(`${x[0]} XHHW-2 aluminum service-entrance conductors (meter to panel) — per ft`,12,'per foot',x[1],P.wireMarkup);
+  }
+  add('5/8" x 8 ft ground rod with acorn clamp',2,'each',P.groundRod,P.wireMarkup);
+  add('#6 bare copper grounding electrode conductor — per ft',P.gecFt,'per foot',P.bareCu6,P.wireMarkup);
+  add('Intersystem bonding termination',1,'each',P.bondBridge,P.wireMarkup);
+  if(o.living) add('Type 2 whole-home surge protector',1,'each',P.surge,P.surgeMarkup);
+  add('Square D Homeline 15/20A 1-pole breakers (relocated circuits)',o.circ,'each',P.branchBreaker,P.wireMarkup);
+  add('Misc fittings & hardware (anti-oxidant, connectors, straps, screws, labels)',1,'per job',P.misc,0);
+  const mats=(typeof getMaterials==='function')?getMaterials():[];
+  return out.map((l,k)=>{
+    const ln={id:'ln-'+stamp+'-n'+k,...l,nsvGroup:gid};
+    const mat=mats.find(m=>(m.name||'').toLowerCase()===ln.desc.toLowerCase());
+    if(mat){ ln.unitCost=mat.unitCost; ln.markup=mat.markup; ln.unit=mat.unit; }
+    return ln;
+  });
+}
+function _nsvText(o){
+  o=_nsvNorm(o);
+  const util = o.utility || 'the utility company';
+  const c=_nsvCx(o.type,o.cx);
+  const cxTxt = o.cx==='none' ? '' : (o.cx==='other' ? (o.cxNote ? ' '+o.cxNote.replace(/\.*$/,'.') : '') : (c[3] ? ' '+c[3] : ''));
+  const head = `Install a new, separately metered ${o.amps}-amp electrical service ${o.where||'at the detached garage'}.`;
+  const ent = o.type==='oh'
+    ? ` Mount the meter base and a 2-inch rigid steel service mast with weatherhead${o.roof==='through'?', through the roof with a flashed and sealed penetration':', on the exterior wall'}, located as directed by ${util} for an overhead service.${cxTxt}`
+    : ` Mount the meter base and install ${o.pvcSize.replace('"','-inch')} PVC conduit from the meter base into the ground, as directed by ${util} for an underground service.${o.trenchFt>0?` Includes approximately ${o.trenchFt} feet of ${o.trench==='machine'?'machine':'hand'}-dug trench, backfill and rough grade; a Miss Utility (811) locate is requested before digging.`:''}${cxTxt}`;
+  const pan = ` Install a Square D Homeline ${o.amps}-amp main-breaker panel${o.env==='outdoor'?' in a weatherproof (NEMA 3R) outdoor enclosure':''} — the main breaker is the service disconnect — with the service-entrance wiring between the meter and the panel, and a grounding electrode system of two ground rods with bare copper.`;
+  const spd = o.living ? ' A whole-home surge protector is installed at the panel.' : '';
+  const seq = ` Work sequence: we install the service equipment; the service inspection is performed; ${util} then schedules and makes the connection`
+    + (o.existing ? `; we return to move ${o.circ>0?`the ${o.circ} existing circuit${o.circ>1?'s':''}`:'the existing circuits'} to the new panel and disconnect the old feed from the house, so the building has a single source of power.` : '.');
+  return head+ent+pan+spd+seq+' All work is performed to NEC and local code.';
+}
+// Inclusion bullets for a quote whose new service was built with this card.
+function _nsvInclusions(o){
+  o=_nsvNorm(o);
+  const util=o.utility||'the utility';
+  const out=[];
+  out.push(o.type==='oh' ? `Meter base and 2" rigid steel service mast with weatherhead${o.roof==='through'?', roof penetration flashed and sealed':''}`
+                          : `Meter base and ${o.pvcSize} PVC conduit into the ground for the underground service`);
+  out.push(`${o.amps}-amp main-breaker panel (service disconnect) and service-entrance wiring from the meter`);
+  out.push('Grounding electrode system — two ground rods with bare copper');
+  if(o.type==='ug' && o.trenchFt>0) out.push(`Trenching, backfill and rough grade (approximately ${o.trenchFt} ft), with Miss Utility locate`);
+  if(o.living) out.push('Whole-home surge protector');
+  out.push(`Service inspection and scheduling of the connection with ${util}`);
+  if(o.existing) out.push(`Return trip after the connection to move ${o.circ>0?o.circ+' existing circuit'+(o.circ>1?'s':''):'existing circuits'} to the new panel and disconnect the old feed from the house`);
+  return out;
+}
+const _nsvDraft = {};
+const _nsvAutoShown = {};
+let _nsvOpenQid = null;
+let _nsvEditId = null;
+function nsvTypeChanged(){
+  const g=id=>document.getElementById(id);
+  const type=g('nsv-type')?.value==='ug'?'ug':'oh';
+  const cx=g('nsv-cx');
+  if(cx){ cx.innerHTML=NEWSERVICE_PRICING.cx[type].map(c=>`<option value="${c[0]}">${c[1]}${c[2]?' (+$'+c[2]+')':''}</option>`).join(''); cx.value='none'; }
+  if(g('nsv-cxamt')) g('nsv-cxamt').value=0;
+  if(g('nsv-hours')) g('nsv-hours').value=NEWSERVICE_PRICING.hoursInstall[type];
+  nsvRefresh();
+}
+function nsvCxChanged(){
+  const g=id=>document.getElementById(id);
+  const type=g('nsv-type')?.value==='ug'?'ug':'oh';
+  if(g('nsv-cxamt')) g('nsv-cxamt').value=_nsvCx(type,g('nsv-cx')?.value)[2];
+  nsvRefresh();
+}
+function nsvLoadsChanged(){
+  const g=id=>document.getElementById(id);
+  const ex=g('nsv-existing')?.value!=='no';
+  if(!ex && g('nsv-circ')) g('nsv-circ').value=0;
+  if(g('nsv-hours2')) g('nsv-hours2').value=_nsvReturnDefault(parseInt(g('nsv-circ')?.value)||0, ex);
+  nsvRefresh();
+}
+function nsvRefresh(){
+  const o=_nsvRead();
+  if(_nsvOpenQid) _nsvDraft[_nsvOpenQid]=o;
+  const g=id=>document.getElementById(id);
+  const show=(id,on)=>{ const e=g(id); if(e) e.style.display=on?'':'none'; };
+  show('nsv-row-oh',o.type==='oh'); show('nsv-row-ug',o.type==='ug');
+  show('nsv-m2pft-wrap',o.m2p==='seu');
+  const P=NEWSERVICE_PRICING, x=P.xhhwAl[o.amps], amp75={100:90,150:135,200:180}[o.amps];
+  const warn=g('nsv-warn');
+  if(warn){
+    const w=[];
+    if(o.living) w.push('⚠ Living space makes this a dwelling unit: an outdoor emergency disconnect is required (NEC 230.85) and so is the surge protector (230.67 — added). An outdoor main-breaker panel beside the meter, labeled EMERGENCY DISCONNECT, SERVICE DISCONNECT, satisfies 230.85; otherwise add a disconnect line.');
+    if(o.cx==='other' && !o.cxNote) w.push('⚠ "Other" complexity — describe it below so the quote says what the extra is for.');
+    if(o.cx!=='none' && !(o.cxAmt>0)) w.push('⚠ Complexity is selected but the added amount is $0.');
+    if(o.type==='ug' && !(o.trenchFt>0)) w.push('No trench is priced — correct only if the utility (or the customer) digs.');
+    if(o.existing && !(o.circ>0)) w.push('Existing circuits: 0 entered — the return trip is priced but no breakers are.');
+    if(o.type==='ug' && o.trenchFt>0 && o.trench==='machine' && o.trenchFt<50) w.push('Rented trencher is priced at its 50 ft minimum — hand dig may be cheaper at this length.');
+    warn.style.display = w.length ? '' : 'none';
+    warn.textContent = w.join('  ');
+  }
+  const mat=_nsvBuildLines(o,'x',0).reduce((s,l)=>s+calcLine(l),0);
+  const hrs=o.hours+o.hours2;
+  const _insp=_inspSupportAmt(_nsvOpenQid?getQuote(_nsvOpenQid):null);
+  if(g('nsv-price')) g('nsv-price').textContent = 'Materials '+fmt$(mat)+' + labor '+hrs+' h ('+fmt$(hrs*160)+')'+(_insp?' + inspection support '+fmt$(_insp):'')+' = '+fmt$(mat+hrs*160+_insp)+' before permit';
+  if(g('nsv-size')) g('nsv-size').textContent = `Sized for ${o.amps} A: ${x[0]} aluminum service conductors (${amp75} A at 75 °C — fine while the garage's calculated load is ${amp75} A or less; the 83 % dwelling rule does not apply to a garage), #6 bare copper to two rods. No emergency disconnect or surge protector is priced: NEC 230.85 and 230.67 are written for dwelling units${o.living?' — living space selected, see the warning':''}.`;
+  if(g('nsv-preview')) g('nsv-preview').textContent=_nsvText(o);
+}
+function openNewServiceForm(qid, prev){
+  const row=document.getElementById('dq-stack-row'); if(!row){ toast('Open the Detailed Quote form first','error'); return; }
+  document.getElementById('dq-nsv-form')?.remove();
+  _nsvOpenQid=qid;
+  let seed = prev || _nsvDraft[qid];
+  if(!seed){
+    // First open: take the utility name from the job when the CRM already knows it.
+    seed={};
+    try{ const q=getQuote(qid); const u=(typeof _panelUtilityName==='function' && q) ? _panelUtilityName(q) : ''; if(u && !/^the /i.test(u)) seed.utility=u; }catch(_){}
+  }
+  const d=_nsvNorm(seed);
+  const P=NEWSERVICE_PRICING;
+  const esc = v => String(v==null?'':v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+  const sel=(id,opts,val,fn)=>`<select class="fsel" id="${id}" onchange="${fn||'nsvRefresh()'}" style="width:100%">${opts.map(([v,l])=>`<option value="${esc(v)}"${String(v)===String(val)?' selected':''}>${l}</option>`).join('')}</select>`;
+  const numIn=(id,val,step,fn)=>`<input class="fi" id="${id}" type="number" min="0" step="${step}" value="${val}" oninput="${fn||'nsvRefresh()'}">`;
+  const cxOpts=P.cx[d.type].map(c=>[c[0],c[1]+(c[2]?' (+$'+c[2]+')':'')]);
+  const html=`<div id="dq-nsv-form" class="card" style="margin:0 0 12px;padding:14px 16px;border:1px solid var(--accent, #2e7d32);background:var(--bg-elev, rgba(46,125,50,.05))">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
+      <div style="font-size:13px;font-weight:700">New service — detached garage / outbuilding${_nsvEditId?' — editing the scope already on this quote':''}</div>
+      <div style="font-size:13px;font-weight:700;color:var(--accent, #2e7d32)" id="nsv-price"></div>
+    </div>
+    <div class="frow3">
+      <div class="fg"><div class="fl">How does the utility feed it?</div>${sel('nsv-type',[['oh','Overhead — 2" rigid mast + weatherhead'],['ug','Underground — PVC into the ground']],d.type,'nsvTypeChanged()')}</div>
+      <div class="fg"><div class="fl">Service size</div>${sel('nsv-amps',[[100,'100 A'],[150,'150 A'],[200,'200 A']],d.amps)}</div>
+      <div class="fg"><div class="fl">Panel enclosure</div>${sel('nsv-env',[['indoor','Indoor — NEMA 1'],['outdoor','Outdoor — NEMA 3R']],d.env)}</div>
+    </div>
+    <div class="frow3" id="nsv-row-oh">
+      <div class="fg"><div class="fl">Mast length (ft)</div>${numIn('nsv-mastft',d.mastFt,1)}</div>
+      <div class="fg"><div class="fl">Mast route</div>${sel('nsv-roof',[['through','Through the roof (flashing included)'],['wall','On the wall — no roof penetration']],d.roof)}</div>
+      <div class="fg"></div>
+    </div>
+    <div class="frow3" id="nsv-row-ug">
+      <div class="fg"><div class="fl">PVC size (as the utility directs)</div>${sel('nsv-pvcsize',[['2"','2"'],['2½"','2½"'],['3"','3"']],d.pvcSize)}</div>
+      <div class="fg"><div class="fl">PVC length (ft)</div>${numIn('nsv-pvcft',d.pvcFt,1)}</div>
+      <div class="fg"><div class="fl">Trench by GreenKey (ft) — 0 if none</div><div style="display:grid;grid-template-columns:1fr 1.3fr;gap:6px">${numIn('nsv-tft',d.trenchFt,5)}${sel('nsv-tm',[['hand','Hand dig'],['machine','Rented trencher']],d.trench)}</div></div>
+    </div>
+    <div class="frow3">
+      <div class="fg"><div class="fl">Added complexity</div>${sel('nsv-cx',cxOpts,d.cx,'nsvCxChanged()')}</div>
+      <div class="fg"><div class="fl">Amount to add for it ($)</div>${numIn('nsv-cxamt',d.cxAmt,25)}</div>
+      <div class="fg"><div class="fl">Describe it (needed for "Other")</div><input class="fi" id="nsv-cxnote" value="${esc(d.cxNote)}" placeholder="e.g. mast offset around a dormer" oninput="nsvRefresh()"></div>
+    </div>
+    <div class="frow3">
+      <div class="fg"><div class="fl">Meter to panel</div>${sel('nsv-m2p',[['nipple','Back to back — through a nipple'],['seu','SEU cable run']],d.m2p)}</div>
+      <div class="fg" id="nsv-m2pft-wrap"><div class="fl">SEU cable length (ft)</div>${numIn('nsv-m2pft',d.m2pFt,1)}</div>
+      <div class="fg"><div class="fl">Meter base supplied by</div>${sel('nsv-meter',[['utility','Utility (Dominion) — no charge'],['gk','GreenKey — add it to the quote']],d.meter)}</div>
+    </div>
+    <div class="frow3">
+      <div class="fg"><div class="fl">Fed from the house today?</div>${sel('nsv-existing',[['yes','Yes — move loads, disconnect the old feed'],['no','No — nothing to move']],d.existing?'yes':'no','nsvLoadsChanged()')}</div>
+      <div class="fg"><div class="fl">Existing circuits to move</div>${numIn('nsv-circ',d.circ,1,'nsvLoadsChanged()')}</div>
+      <div class="fg"><div class="fl">Living space in the building?</div>${sel('nsv-living',[['no','No — garage / shop only'],['yes','Yes — apartment / ADU']],d.living?'yes':'no')}</div>
+    </div>
+    <div class="frow3">
+      <div class="fg"><div class="fl">Install day — crew hours ($160/hr)</div>${numIn('nsv-hours',d.hours,0.5)}</div>
+      <div class="fg"><div class="fl">Return trip after connection — crew hours</div>${numIn('nsv-hours2',d.hours2,0.5)}</div>
+      <div class="fg"><div class="fl">Utility name (customer wording)</div><input class="fi" id="nsv-utility" value="${esc(d.utility)}" placeholder="e.g. Dominion Energy" oninput="nsvRefresh()"></div>
+    </div>
+    <div class="fg" style="margin-top:6px"><div class="fl">Where the service goes (customer wording)</div><input class="fi" id="nsv-where" value="${esc(d.where)}" placeholder="e.g. at the detached garage behind the house" oninput="nsvRefresh()"></div>
+    <div id="nsv-warn" style="display:none;font-size:12px;color:var(--amber, #b45309);margin:6px 0;line-height:1.45"></div>
+    <div id="nsv-size" style="font-size:11.5px;color:var(--text-muted);margin:6px 0 2px;line-height:1.45"></div>
+    <div id="nsv-preview" style="font-size:12px;color:var(--text-secondary);margin:4px 0 10px;line-height:1.45"></div>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <button class="btn btn-p" onclick="addNewServiceToQuote('${qid}')">${_nsvEditId?'Update this scope':'Add to quote'}</button>
+      <button class="btn btn-g" onclick="closeNewServiceForm()">Cancel</button>
+      <span style="font-size:11px;color:var(--text-muted)">Builds the material lines, two labor lines and the scope text — all editable afterwards. For an EV charger or other circuits fed from the new panel, add them afterwards with “Stack a scope”.</span>
+    </div>
+  </div>`;
+  row.insertAdjacentHTML('afterend',html);
+  nsvRefresh();
+}
+function closeNewServiceForm(){
+  if(_nsvOpenQid) delete _nsvDraft[_nsvOpenQid];
+  _nsvOpenQid=null; _nsvEditId=null;
+  document.getElementById('dq-nsv-form')?.remove();
+}
+function editNewServiceScope(qid,headerId){
+  const q=getQuote(qid); if(!q) return;
+  const h=(q.lines||[]).find(l=>l&&l.header&&l.id===headerId);
+  if(!h||!h.nsv){ toast('That scope has no saved new-service entries to re-open','error'); return; }
+  delete _nsvDraft[qid];
+  _nsvEditId=headerId;
+  openNewServiceForm(qid, h.nsv);
+  try{ document.getElementById('dq-nsv-form')?.scrollIntoView({behavior:'smooth',block:'center'}); }catch(_){}
+}
+function addNewServiceToQuote(qid){
+  const q=getQuote(qid); if(!q) return;
+  if(typeof quoteLocked==='function' && quoteLocked(q)){ _warnQuoteLocked(); return; }
+  const o=_nsvRead();
+  if(o.cx==='other' && !o.cxNote){ toast('Describe the "Other" complexity first — the quote has to say what the extra is for.','error'); return; }
+  const editId=_nsvEditId;
+  delete _nsvDraft[qid]; _nsvOpenQid=null; _nsvEditId=null;
+  const stamp=Date.now();
+  let lines=[...(q.lines||[])];
+  let scope=(q.scope||'').trim();
+  const txt=_nsvText(o);
+  let msg, warn=false;
+  let hi = editId ? lines.findIndex(l=>l&&l.header&&l.id===editId) : -1;
+  if(hi>=0){
+    const old=lines[hi], gid=old.id;
+    lines[hi]={...old,nsv:o};
+    lines=lines.filter(l=>!(l&&l.nsvGroup===gid));          // drop the generated lines; hand-added ones stay
+    hi=lines.findIndex(l=>l&&l.id===gid);
+    lines.splice(hi+1,0,..._nsvBuildLines(o,gid,stamp));
+    const oldTxt = old.nsv ? _nsvText(old.nsv) : '';
+    if(oldTxt && scope.includes(oldTxt)) scope=scope.replace(oldTxt,()=>txt);
+    else if(!scope.includes(txt)){ scope = scope ? (scope+'\n\n'+txt) : txt; warn=true; }
+    msg = warn ? 'New-service lines rebuilt. The old new-service paragraph in Scope of Work had been edited by hand, so the new one was added at the end — delete the old one.' : 'New-service scope updated';
+  } else {
+    const gid='ln-'+stamp+'-h';
+    lines.push({id:gid,header:true,label:SCOPE_TEMPLATES['new-service'].label,nsv:o}, ..._nsvBuildLines(o,gid,stamp));
+    scope = scope ? (scope+'\n\n'+txt) : txt;
+    msg='New-service scope added';
+  }
+  // Labor: two lines owned by the card — the install day and the return trip.
+  let laborLines=_readLaborRows(_laborLines(q)).map(l=>({...l}));
+  const setLab=(re,desc,hours)=>{
+    const li=laborLines.findIndex(l=>re.test(l.desc||''));
+    if(li>=0){ if(hours>0) laborLines[li]={...laborLines[li],hours}; else laborLines.splice(li,1); }
+    else if(hours>0){
+      const lab={desc,hours,rate:160};
+      // use the first blank row if there is one (12-01e: the inspection-support line may already sit beside it)
+      const bi=laborLines.findIndex(l=>!(parseFloat(l.hours)>0) && !(l.desc||'').trim());
+      if(bi>=0) laborLines[bi]=lab; else laborLines.push(lab);
+    }
+  };
+  setLab(/^new service install/i,'New service install — 2-tech crew',o.hours);
+  setLab(/^new service return trip/i,'New service return trip — move existing loads, disconnect the old feed',o.hours2);
+  upsertQuote({...q,lines,scope,laborLines});
+  renderDetailedQuoteForm(getQuote(qid));   // redraw FIRST — onDQChange reads the labor rows from the screen
+  onDQChange(qid);
+  toast(msg, warn?'warning':'success');
+}
 function addQQScopeToQuote(qid){
   const q=getQuote(qid); if(!q) return;
   const o=_qqScopeRead();
@@ -10796,6 +11238,7 @@ function addScopeToQuote(qid,key){
   const q=getQuote(qid); if(!q) return;
   const t=SCOPE_TEMPLATES[key]; if(!t) return;
   if(t.quick){ if(_qqsEditId){ _qqsEditId=null; delete _qqsDraft[qid]; } openQQScopeForm(qid); return; }
+  if(t.card==='newservice'){ if(_nsvEditId){ _nsvEditId=null; delete _nsvDraft[qid]; } openNewServiceForm(qid); return; }   // crm-2026-12-01c: new-service entry card
   if(t.card==='subpanel'){ if(_spkEditId){ _spkEditId=null; delete _spkDraft[qid]; } openSubpanelForm(qid); return; }   // crm-2026-11-10b: sub-panel entry card   // 2026-10-14: Quick-Quote-priced EV scope → inline form, not seed lines
   const lines=[...(q.lines||[])];
   const stamp=Date.now();
@@ -10828,7 +11271,7 @@ function _detailedLineRowsHTML(q){
       hi=i; sum=0;
       html+=`<tr class="scope-header-row" style="background:var(--green-dim)">
         <td colspan="6" style="padding:5px 8px"><input class="li-inp" value="${(ln.label||'').replace(/"/g,'&quot;')}" placeholder="Scope name" style="font-weight:600;border:none;background:transparent;width:100%" onchange="updateLine('${q.id}',${i},'label',this.value)"></td>
-        <td style="white-space:nowrap">${(ln.spk&&ln.id)?`<button class="btn btn-g" style="padding:2px 7px;font-size:11px;margin-right:4px" onclick="editSubpanelScope('${q.id}','${ln.id}')" title="Re-open the sub-panel entry window and rebuild this scope's lines">✎ Edit</button>`:''}<button class="li-del" onclick="removeLine('${q.id}',${i})" title="Remove this scope heading (its line items stay)">×</button></td>
+        <td style="white-space:nowrap">${(ln.spk&&ln.id)?`<button class="btn btn-g" style="padding:2px 7px;font-size:11px;margin-right:4px" onclick="editSubpanelScope('${q.id}','${ln.id}')" title="Re-open the sub-panel entry window and rebuild this scope's lines">✎ Edit</button>`:''}${(ln.nsv&&ln.id)?`<button class="btn btn-g" style="padding:2px 7px;font-size:11px;margin-right:4px" onclick="editNewServiceScope('${q.id}','${ln.id}')" title="Re-open the new-service entry window and rebuild this scope's lines">✎ Edit</button>`:''}<button class="li-del" onclick="removeLine('${q.id}',${i})" title="Remove this scope heading (its line items stay)">×</button></td>
       </tr>`;
     } else {
       if(hi>=0) sum+=calcLine(ln);
@@ -10867,6 +11310,10 @@ function _healQuoteMarkups(q){
 function renderDetailedQuoteForm(q){
   const wrap=document.getElementById('qb-form'); if(!wrap) return;
   q=_healQuoteMarkups(q);
+  { // crm-2026-12-01e: in-person inspection support labor line (see INSP_SUPPORT)
+    const _q2=_inspSeedLabor(q);
+    if(_q2!==q){ q=_q2; const _id=q.id; setTimeout(()=>{ try{ if(document.getElementById('qb-form') && S.quoteId===_id) onDQChange(_id); }catch(_){} },0); }
+  }
   const isQmerit=q.source==='Qmerit';
   const lead=getLead(q.leadId);
   const mats=getMaterials();
@@ -11022,6 +11469,7 @@ function renderDetailedQuoteForm(q){
   try { if (typeof _qqsDraft==='object' && _qqsDraft[q.id]) openQQScopeForm(q.id, _qqsDraft[q.id]); } catch(e) { console.warn('[GK] qq-scope restore', e); }
   try { if (typeof _spkDraft==='object' && _spkDraft[q.id]) openSubpanelForm(q.id, _spkDraft[q.id]); } catch(e) { console.warn('[GK] subpanel card restore', e); }
   // crm-2026-11-21a: a Subpanel / Feeder quote with nothing on it yet opens straight to the entry card (once per session; Cancel sticks).
+  try { if (q.jobType==='new-service' && !(q.lines||[]).length && !_nsvAutoShown[q.id] && !document.getElementById('dq-nsv-form') && !(typeof quoteLocked==='function' && quoteLocked(q))) { _nsvAutoShown[q.id]=1; openNewServiceForm(q.id); } } catch(e) { console.warn('[GK] new-service card auto-open', e); }
   try { if (q.jobType==='subpanel' && !(q.lines||[]).length && !_spkAutoShown[q.id] && !document.getElementById('dq-spk-form') && !(typeof quoteLocked==='function' && quoteLocked(q))) { _spkAutoShown[q.id]=1; openSubpanelForm(q.id); } } catch(e) { console.warn('[GK] subpanel card auto-open', e); }
   // crm-2026-11-10a: travel auto-fill also covers a quote switched to Detailed after opening (no-op once tried).
   setTimeout(()=>{ try{ autoCalcTravelIfNeeded(q.id); }catch(e){} }, 150);
@@ -12028,7 +12476,7 @@ async function emailQuote(qid){
   // Populate modal fields
   document.getElementById('em-to').value       = toEmail;
   document.getElementById('em-subject').value  = subject;
-  document.getElementById('em-body').value     = body;
+  document.getElementById('em-body').value     = _emReflow(body);
 
   // Quote-email flow uses the quote-checkbox widget, not the raw-file uploader.
   // Hide the file-upload widget and clear any stale selections from a prior
@@ -12090,6 +12538,7 @@ async function emailQuote(qid){
 
   _emailModalResetButtons();
   document.getElementById('email-modal').classList.add('show');
+  try { const _ta=document.getElementById('em-body'); if(_ta) _ta.value=_emReflow(_ta.value); } catch(_) {}   // 12-01d: re-fit to the window's real width now that it is on screen
 }
 
 // ── Email modal: custom / restore helpers ──────────────────────────────
@@ -12136,7 +12585,7 @@ function emailModalWriteCustom() {
 function emailModalRestoreTemplate() {
   if (_emailModalTemplate.body) {
     document.getElementById('em-subject').value = _emailModalTemplate.subject;
-    document.getElementById('em-body').value    = _emailModalTemplate.body;
+    document.getElementById('em-body').value    = _emReflow(_emailModalTemplate.body);
   }
   const cBtn = document.getElementById('em-custom-btn');
   const rBtn = document.getElementById('em-restore-btn');
@@ -12348,7 +12797,7 @@ function _emRefreshCombinedBlock() {
   const modeRow = document.getElementById('em-combo-mode');
   if (checked.length <= 1) {
     if (modeRow) modeRow.style.display = 'none';
-    if (pe._comboOn) { ta.value = pe.origBody; if (sj) sj.value = pe.origSubject; pe._comboOn = false; }
+    if (pe._comboOn) { ta.value = _emReflow(pe.origBody); if (sj) sj.value = pe.origSubject; pe._comboOn = false; }
     return;
   }
   // 11-17c: AND / OR. Jon's pick sticks for this email; until he picks, a
@@ -12359,7 +12808,7 @@ function _emRefreshCombinedBlock() {
     modeRow.querySelectorAll('input[name="em-combo-mode"]').forEach(r => { r.checked = (r.value === pe._comboMode); });
   }
   const built = _emBuildCombinedEmail(checked, pe.baseCtx, pe._comboMode);
-  ta.value = built.body; if (sj) sj.value = built.subject; pe._comboOn = true;
+  ta.value = _emReflow(built.body); if (sj) sj.value = built.subject; pe._comboOn = true;
 }
 
 async function sendQuoteEmail(){
@@ -12777,7 +13226,7 @@ function openCustomEmailModal(leadId){
 
   document.getElementById('em-to').value      = toEmail;
   document.getElementById('em-subject').value = subject;
-  document.getElementById('em-body').value    = body;
+  document.getElementById('em-body').value    = _emReflow(body);
 
   // Custom emails don't auto-attach a quote PDF. Show a short note in the
   // quote-attachment widget and reveal the file-upload widget below it.
@@ -12812,6 +13261,7 @@ function openCustomEmailModal(leadId){
 
   _emailModalResetButtons();
   document.getElementById('email-modal').classList.add('show');
+  try { const _ta=document.getElementById('em-body'); if(_ta) _ta.value=_emReflow(_ta.value); } catch(_) {}   // 12-01d: re-fit to the window's real width now that it is on screen
   // Drop the cursor into the body so the user can start typing immediately,
   // positioned between the greeting and the signature.
   setTimeout(() => {
@@ -13324,6 +13774,73 @@ function pdfTable(doc,y,W,items,totalLabel,totalAmt){
 // ── HTML EMAIL BUILDER ──
 // Converts the plain-text email body (with ━━━ section dividers) into a clean
 // HTML email and appends the GreenKey branded signature table.
+// ── EMAIL WINDOW: WRAPPED LINES KEEP THEIR INDENT (crm-2026-12-01d) ──
+// Jon, 12/1 (screenshot of the Preview & Edit Email window): "look at the
+// justification on the email window." The message box is a plain text area. A
+// long INDENTED line (the text under "1. APPROVE YOUR QUOTE") wrapped back to the
+// left edge, because a text area cannot hang an indent — and the templates'
+// own hand-made line breaks landed in different places, so the block was ragged.
+//  • _emReflow() is applied ONLY when text is put INTO the window. It re-flows
+//    each indented paragraph to _EM_WRAP_COLS so every row starts at its indent.
+//    A row it breaks ends with ONE TRAILING SPACE — that is the "soft wrap" mark.
+//  • _emJoinWrapped() undoes it. _buildHtmlEmail() calls it, so the customer's
+//    email gets each paragraph back as ONE paragraph that wraps to their screen
+//    (before this, every hand-wrapped template row was its own <p>, which broke
+//    sentences mid-line on a phone). It also joins the templates' own hard wraps:
+//    a long row (58+ characters) that does not end a sentence, followed by a row
+//    at the same indent that is not a list item.
+//  • Never touched: lines with no indent, lines holding a link, lines with
+//    column-aligned spacing, and the stored templates / combined-email builder
+//    (they match on exact text — the re-flow happens after them, for display).
+const _EM_WRAP_COLS = 76;
+function _emJoinWrapped(text){
+  const src=String(text==null?'':text).split('\n'), out=[];
+  const ind=l=>(/^ */.exec(l)[0]).length;
+  const marker=/^(?:[•\-*✓✗→▸◦]|\d+[.)]\s|[A-Za-z]\)\s|https?:\/\/)/;
+  for(const line of src){
+    const prev=out.length?out[out.length-1]:null;
+    const soft = prev!==null && / $/.test(prev) && !!prev.trim();
+    if(prev!==null && line.trim() && ind(prev)>=2 && ind(line)===ind(prev) && !/https?:\/\//.test(prev)
+       && (soft || (prev.length>=58 && !/[.!?:;]$/.test(prev.trim()) && !marker.test(line.trim())))){
+      out[out.length-1]=prev.replace(/\s+$/,'')+' '+line.trim();
+    } else out.push(line);
+  }
+  return out.join('\n');
+}
+// How many characters fit on one row of the message box right now. Measured from
+// the box itself so a narrow window (or a phone) wraps sooner and a wide one later;
+// falls back to _EM_WRAP_COLS when the box is not on screen yet.
+function _emCols(){
+  try{
+    const ta=document.getElementById('em-body');
+    if(!ta || !(ta.clientWidth>0)) return _EM_WRAP_COLS;
+    const cs=getComputedStyle(ta);
+    const ctx=document.createElement('canvas').getContext('2d');
+    if(!ctx) return _EM_WRAP_COLS;
+    ctx.font=cs.font || (cs.fontSize+' '+cs.fontFamily);
+    const cw=ctx.measureText('0000000000000000000000000000000000000000').width/40;
+    if(!(cw>0)) return _EM_WRAP_COLS;
+    const inner=ta.clientWidth-(parseFloat(cs.paddingLeft)||0)-(parseFloat(cs.paddingRight)||0);
+    return Math.max(40, Math.min(92, Math.floor(inner/cw)-2));
+  }catch(_){ return _EM_WRAP_COLS; }
+}
+function _emReflow(text, cols){
+  cols=cols||_emCols();
+  try{
+    return _emJoinWrapped(text).split('\n').map(line=>{
+      const pad=/^ */.exec(line)[0];
+      if(pad.length<2 || line.length<=cols || /https?:\/\//.test(line) || / {3,}\S/.test(line.slice(pad.length))) return line;
+      const words=line.trim().split(/ +/), rows=[]; let cur='';
+      for(const w of words){
+        if(cur && (pad.length+cur.length+1+w.length)>cols-1){ rows.push(pad+cur+' '); cur=w; }   // trailing space = soft wrap
+        else cur = cur ? cur+' '+w : w;
+      }
+      if(cur) rows.push(pad+cur);
+      return rows.join('\n');
+    }).join('\n');
+  }catch(e){ console.warn('[GK] email re-flow skipped:', e); return String(text==null?'':text); }
+}
+
 function _buildHtmlEmail(plainBody) {
   // Escape HTML entities in the plain text
   const esc = s => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
@@ -13404,6 +13921,9 @@ function _buildHtmlEmail(plainBody) {
     plainBody = plainBody.slice(0, m.index) + `\n[[__GK_QUOTE_BUTTONS_${blocksHtml.length - 1}__]]\n` + plainBody.slice(m.index + m[0].length);
   }
 
+  // crm-2026-12-01d: put wrapped paragraphs back together so they wrap to the
+  // reader's screen, not to the editing window's width.
+  try { plainBody = _emJoinWrapped(plainBody); } catch (_) {}
   // Split into paragraphs/sections. ━━━ lines become visual dividers.
   const lines = plainBody.split('\n');
   let html = '';
@@ -13424,7 +13944,8 @@ function _buildHtmlEmail(plainBody) {
       html += '<br>';
     } else if (/^\s{2,}/.test(line)) {
       // Indented lines — preserve indent as padded paragraph (linkify any URLs)
-      html += `<p style="margin:2px 0;padding-left:16px;font-size:13.5px;color:#222">${_linkify(esc(line.trim()))}</p>`;
+      // crm-2026-12-01d: text under a numbered step (5+ spaces) sits one step further in than its heading.
+      html += `<p style="margin:2px 0;padding-left:${/^\s{5,}/.test(line)?34:16}px;font-size:13.5px;color:#222;line-height:1.5">${_linkify(esc(line.trim()))}</p>`;
     } else {
       html += `<p style="margin:3px 0;font-size:13.5px;color:#222;line-height:1.55">${_linkify(esc(line))}</p>`;
     }
@@ -22953,7 +23474,10 @@ function getJobHours(lead) {
   // A DETAILED quote carries explicit labour hours a human typed. That beats any
   // derivation — it is someone who looked at the job saying how long it takes.
   if (q && q.type === 'detailed' && parseFloat(q.laborHours) > 0) {
-    return Math.round(parseFloat(q.laborHours) * 4) / 4;
+    // crm-2026-12-01e: inspection-support hours are a separate trip, not install time.
+    const _ih = (Array.isArray(q.laborLines) ? q.laborLines : []).filter(_isInspLaborLine).reduce((t, l) => t + (parseFloat(l.hours) || 0), 0);
+    const _h = parseFloat(q.laborHours) - _ih;
+    if (_h > 0) return Math.round(_h * 4) / 4;
   }
   const isEV   = !!lead && (lead.jobType === 'ev-residential');
   const hasGeom = !!(q && q.qq);
