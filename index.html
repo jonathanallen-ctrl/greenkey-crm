@@ -1314,7 +1314,7 @@
       <!-- BUILD LABEL — BUMP THE TEXT ON EVERY PUSH (new date, or bump the letter for a same-day push).
            GitHub Pages can lag a push by a few minutes; this chip is how you know the deploy landed.
            If the chip doesn't show the expected build after Ctrl+F5, you're still on the old deploy. -->
-      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-01g</span>
+      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-01i</span>
       <div class="tright">
         <div class="swrap">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l3.5 3.5"/></svg>
@@ -28793,6 +28793,7 @@ async function _syncFromSP() {
   _archAfterSync(_archD, true);
   console.log('[GK] Synced from SharePoint:', Object.keys(fetched).length, 'keys', mergeStats, `(${nonMergeCount} overwritten)`);
   try { if (typeof repairAcceptedPointer20260917 === 'function') repairAcceptedPointer20260917(); } catch (_) {}
+  try { if (typeof _comImport1201 === 'function') _comImport1201(); } catch (e) { console.warn('[GK] commercial import failed (will retry on the next sync):', e); }   // 12-01i, one-time
   try { if (typeof repairSeedStages20260914 === 'function' && repairSeedStages20260914()) { if (S.page === 'jobs' && !S.jobDetailId && typeof renderPipeline === 'function') renderPipeline(); } } catch (_) {}   // 09-14b
 }
 
@@ -38261,6 +38262,195 @@ async function _olRepair1130Run() {
   return { restored: found.length, notFound: gone.length, retry };
 }
 
+// ── crm-2026-12-01i: ONE-TIME IMPORT OF WON COMMERCIAL WORK (Jon, 12/1: "move the 5 Fairbrook
+// hotels and the Greenspot DCFC into the CRM") ─────────────────────────────────────────────
+// These six jobs were sold and run from files (Sales and Marketing > Active Commercial Leads)
+// and never existed in the CRM, so they were missing from the pipeline, the calendar and the
+// reports. This adds two customers and six Commercial Install jobs at Quote Approved, each
+// with its Job Value. Runs once, under Jon's sign-in, right after a SharePoint pull (so a job
+// someone already entered by hand is seen and skipped). Fixed ids: a second run or a second
+// computer cannot create duplicates. NO payment is recorded and NO lead source is set —
+// neither was in the files. ⚠ SAFE TO DELETE this block once CRM_STATUS says the import ran.
+const _COM_IMPORT_1201_KEY = 'gk_com_import_1201';
+const _COM_IMPORT_1201_OWNER = 'jonathan.allen@greenkey-usa.com';
+const _COM_IMPORT_1201 = {
+ "customers": [
+  {
+   "id": "cust-com-fairbrook",
+   "propertyType": "commercial",
+   "businessName": "Fairbrook Hotels",
+   "firstName": "Edgar",
+   "lastName": "Aparicio Jr.",
+   "pocTitle": "Director of Engineering",
+   "email": "edgar.aparicio@fairbrookhotels.com",
+   "phone": "(571) 269-2863",
+   "street": "",
+   "city": "",
+   "state": "VA",
+   "zip": ""
+  },
+  {
+   "id": "cust-com-greenspot",
+   "propertyType": "commercial",
+   "businessName": "Greenspot",
+   "firstName": "Maximillian",
+   "lastName": "Limone",
+   "pocTitle": "",
+   "email": "max@joingreenspot.com",
+   "phone": "(609) 204-9176",
+   "street": "",
+   "city": "",
+   "state": "",
+   "zip": ""
+  }
+ ],
+ "jobs": [
+  {
+   "id": "GK-2026-9120101",
+   "cust": "cust-com-fairbrook",
+   "businessName": "Fairbrook Hotels",
+   "siteName": "Hampton Inn & Suites Herndon",
+   "siteStreet": "435 Herndon Parkway",
+   "siteCity": "Herndon",
+   "siteState": "VA",
+   "siteZip": "20170",
+   "description": "2 Tesla Universal Wall Connectors on one pedestal — Hampton Inn & Suites Herndon",
+   "scopeOfWork": "Two Tesla Universal Wall Connectors on one pedestal at the south end of the lot, fed from a new 200-amp Dominion Energy service stand beside the EV stalls (service from the existing pole). Concrete-anchored pedestal, protective bollards, EV and accessible-charging signs, restriping to a van-accessible EV stall with 5-ft aisle plus a second EV stall, cellular internet gateway, engineering, permits, inspections and commissioning. Future-ready: the service powers four chargers at 40 A each.",
+   "amount": 13430,
+   "createdAt": "2026-11-16T17:00:00.000Z",
+   "stageAt": "2026-11-16T17:00:00.000Z",
+   "note": "Imported 12/1/2026 from the project files (not entered through the CRM). Fairbrook Hotels five-hotel EV program — signed proposal Rev5 dated 11/11/2026, accepted 11/16/2026 at $13,430 (future-ready option). Terms: 60% at signing, 40% on completion. Deposit invoice 2250 for $8,058 sent 11/16/2026 (QuickBooks estimate 1061) — RECORD THE PAYMENT ON THIS JOB WHEN IT ARRIVES. Wall Connectors and pedestal are furnished by Hospitality1. Dominion charges, if any, pass through at cost. Files: Sales and Marketing > Active Commercial Leads > 3. Projects Won > Fairbrook Hotels Project Portfolio."
+  },
+  {
+   "id": "GK-2026-9120102",
+   "cust": "cust-com-fairbrook",
+   "businessName": "Fairbrook Hotels",
+   "siteName": "Country Inn & Suites Charlottesville–UVA",
+   "siteStreet": "1600 Emmet St N",
+   "siteCity": "Charlottesville",
+   "siteState": "VA",
+   "siteZip": "22901",
+   "description": "2 Tesla Universal Wall Connectors on one pedestal — Country Inn & Suites Charlottesville–UVA",
+   "scopeOfWork": "Two Tesla Universal Wall Connectors on one pedestal in the front parking row, fed from a new 200-amp Dominion Energy service stand beside the existing utility transformer. Concrete-anchored pedestal, protective bollards, EV and accessible-charging signs, restriping to a van-accessible EV stall with 5-ft aisle plus a second EV stall, cellular internet gateway, engineering, permits, inspections and commissioning. Future-ready: the service powers all three chargers this row can hold.",
+   "amount": 13430,
+   "createdAt": "2026-11-16T17:00:00.000Z",
+   "stageAt": "2026-11-16T17:00:00.000Z",
+   "note": "Imported 12/1/2026 from the project files (not entered through the CRM). Fairbrook Hotels five-hotel EV program — signed proposal Rev5 dated 11/11/2026, accepted 11/16/2026 at $13,430 (future-ready option). Terms: 60% at signing, 40% on completion. Deposit invoice 2251 for $8,058 sent 11/16/2026 (QuickBooks estimate 1062) — RECORD THE PAYMENT ON THIS JOB WHEN IT ARRIVES. Wall Connectors and pedestal are furnished by Hospitality1. Dominion charges, if any, pass through at cost. Files: Sales and Marketing > Active Commercial Leads > 3. Projects Won > Fairbrook Hotels Project Portfolio."
+  },
+  {
+   "id": "GK-2026-9120103",
+   "cust": "cust-com-fairbrook",
+   "businessName": "Fairbrook Hotels",
+   "siteName": "Aloft Dulles Airport North",
+   "siteStreet": "22390 Flagstaff Plaza",
+   "siteCity": "Ashburn",
+   "siteState": "VA",
+   "siteZip": "20148",
+   "description": "2 Tesla Universal Wall Connectors on one pedestal — Aloft Dulles Airport North",
+   "scopeOfWork": "Two Tesla Universal Wall Connectors on one pedestal at the curb on the east side of the hotel, fed from existing Panel L1 (conduit through the rear corridor, out the east wall and under the sidewalk). Concrete-anchored pedestal, protective bollards, EV and accessible-charging signs, restriping to a van-accessible EV stall with 5-ft aisle plus a second EV stall, cellular internet gateway, engineering, permits, inspections and commissioning. Future-ready: empty conduit to a second pedestal; Panel L1 has room for two more chargers.",
+   "amount": 13430,
+   "createdAt": "2026-11-16T17:00:00.000Z",
+   "stageAt": "2026-11-16T17:00:00.000Z",
+   "note": "Imported 12/1/2026 from the project files (not entered through the CRM). Fairbrook Hotels five-hotel EV program — signed proposal Rev5 dated 11/11/2026, accepted 11/16/2026 at $13,430 (future-ready option). Terms: 60% at signing, 40% on completion. Deposit invoice 2252 for $8,058 sent 11/16/2026 (QuickBooks estimate 1063) — RECORD THE PAYMENT ON THIS JOB WHEN IT ARRIVES. Wall Connectors and pedestal are furnished by Hospitality1. Dominion charges, if any, pass through at cost. Files: Sales and Marketing > Active Commercial Leads > 3. Projects Won > Fairbrook Hotels Project Portfolio."
+  },
+  {
+   "id": "GK-2026-9120104",
+   "cust": "cust-com-fairbrook",
+   "businessName": "Fairbrook Hotels",
+   "siteName": "Tru by Hilton — Ashburn",
+   "siteStreet": "44732 Endicott Drive",
+   "siteCity": "Ashburn",
+   "siteState": "VA",
+   "siteZip": "20147",
+   "description": "2 Tesla Universal Wall Connectors on one pedestal — Tru by Hilton — Ashburn",
+   "scopeOfWork": "Two Tesla Universal Wall Connectors on one pedestal at the curb facing the EV stalls, fed from the hotel's main switchgear (conduit through the planting bed and under the sidewalk). Concrete-anchored pedestal, protective bollards, EV and accessible-charging signs, restriping to a van-accessible EV stall with 5-ft aisle plus a second EV stall, cellular internet gateway, engineering, permits, inspections and commissioning. Future-ready: second empty conduit to a future pedestal; the switchgear has room for two more chargers.",
+   "amount": 13430,
+   "createdAt": "2026-11-16T17:00:00.000Z",
+   "stageAt": "2026-11-16T17:00:00.000Z",
+   "note": "Imported 12/1/2026 from the project files (not entered through the CRM). Fairbrook Hotels five-hotel EV program — signed proposal Rev5 dated 11/11/2026, accepted 11/16/2026 at $13,430 (future-ready option). Terms: 60% at signing, 40% on completion. Deposit invoice 2253 for $8,058 sent 11/16/2026 (QuickBooks estimate 1064) — RECORD THE PAYMENT ON THIS JOB WHEN IT ARRIVES. Wall Connectors and pedestal are furnished by Hospitality1. Dominion charges, if any, pass through at cost. Files: Sales and Marketing > Active Commercial Leads > 3. Projects Won > Fairbrook Hotels Project Portfolio."
+  },
+  {
+   "id": "GK-2026-9120105",
+   "cust": "cust-com-fairbrook",
+   "businessName": "Fairbrook Hotels",
+   "siteName": "3935 Centerview Drive",
+   "siteStreet": "3935 Centerview Drive",
+   "siteCity": "Chantilly",
+   "siteState": "VA",
+   "siteZip": "20151",
+   "description": "2 Tesla Universal Wall Connectors on one pedestal — 3935 Centerview Drive",
+   "scopeOfWork": "Two Tesla Universal Wall Connectors on one pedestal in the parking row, fed from a new Dominion Energy service with a step-down transformer and outdoor panel on a small pad beside the existing utility transformer. Concrete-anchored pedestal, protective bollards, EV and accessible-charging signs, restriping to a van-accessible EV stall with 5-ft aisle plus a second EV stall, cellular internet gateway, engineering, permits, inspections and commissioning. Future-ready: transformer and panel sized for four chargers.",
+   "amount": 13430,
+   "createdAt": "2026-11-16T17:00:00.000Z",
+   "stageAt": "2026-11-16T17:00:00.000Z",
+   "note": "Imported 12/1/2026 from the project files (not entered through the CRM). Fairbrook Hotels five-hotel EV program — signed proposal Rev5 dated 11/11/2026, accepted 11/16/2026 at $13,430 (future-ready option). Terms: 60% at signing, 40% on completion. Deposit invoice 2254 for $8,058 sent 11/16/2026 (QuickBooks estimate 1065) — RECORD THE PAYMENT ON THIS JOB WHEN IT ARRIVES. Wall Connectors and pedestal are furnished by Hospitality1. Dominion charges, if any, pass through at cost. Files: Sales and Marketing > Active Commercial Leads > 3. Projects Won > Fairbrook Hotels Project Portfolio."
+  },
+  {
+   "id": "GK-2026-9120106",
+   "cust": "cust-com-greenspot",
+   "businessName": "Greenspot",
+   "siteName": "Lee Plaza DC Fast Charger",
+   "siteStreet": "11725 Lee Hwy",
+   "siteCity": "Fairfax",
+   "siteState": "VA",
+   "siteZip": "22030",
+   "description": "200 kW DC fast charger — new 480Y/277 V 400 A CT-metered service and feeders (Lee Plaza)",
+   "scopeOfWork": "Furnish and install a new 480Y/277 V, 400 A CT-metered service and feeders for a 200 kW DC fast charger per the AMME Consulting drawings E-001 to E-102; set and terminate the customer-furnished charging station. Includes excavation and trenching, 4-inch service conduit, equipment rack, 400 A service breaker, two parallel feeders, grounding, charger base and transformer pad (concrete subcontractor), nine bollards, restriping and signage, Fairfax County permit and inspections, and field coordination with Dominion. Three trips, six field days.",
+   "amount": 50615,
+   "createdAt": "2026-10-28T16:00:00.000Z",
+   "stageAt": null,
+   "note": "Imported 12/1/2026 from the project files (not entered through the CRM). Greenspot Lee Plaza DC fast charger — proposal Rev 1 dated 10/28/2026, total $50,615.00 (base $36,627.50 + station mounting allowance $8,237.50 + Dominion transformer pad $5,750.00). If Dominion furnishes the transformer pad the total drops by $5,000. Terms: 60% at signing, 40% on completion. Fairfax permit carried as a $500 allowance. Dominion WR# 4000037245. ⚠ No signed copy or deposit invoice was in the project folder on 12/1 — confirm the contract amount and record the deposit here when it arrives. Files: Sales and Marketing > Active Commercial Leads > 1. Walkdown Requested and RFPs > Greenspot - Lee Hwy Fairfax DCFC."
+  }
+ ]
+};
+function _comImport1201(){
+  try { if (localStorage.getItem(_COM_IMPORT_1201_KEY)) return null; } catch (_) { return null; }
+  const me = (typeof _msal !== 'undefined' && _msal && (_msal.getAllAccounts()[0] || {}).username || '').toLowerCase();
+  if (me !== _COM_IMPORT_1201_OWNER) return null;
+  const norm = v => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const now = new Date().toISOString();
+  // customers — reuse a live record with the same id or the same email
+  const custId = {};
+  _COM_IMPORT_1201.customers.forEach(c => {
+    const have = getCustomers().find(x => x && !x.mergedInto && (x.id === c.id || (c.email && norm(x.email) === norm(c.email))));
+    custId[c.id] = have ? have.id : upsertCustomer({ ...c });
+  });
+  const all = (typeof getLeadsAll === 'function') ? getLeadsAll() : getLeads();
+  const arr = getLeads(); const added = [], skipped = [];
+  _COM_IMPORT_1201.jobs.forEach(j => {
+    const street = norm(j.siteStreet).split(' ').slice(0, 2).join(' ');   // "435 herndon"
+    const dup = all.find(l => l && (l.id === j.id || (street && norm(l.siteStreet).indexOf(street) === 0 && l.stage !== 'not-won')));
+    if (dup) { skipped.push(j.siteName + ' (' + dup.id + ')'); return; }
+    const c = getCustomers().find(x => x.id === custId[j.cust]) || {};
+    arr.push({
+      id: j.id, customerId: custId[j.cust],
+      customerName: [c.firstName, c.lastName].filter(Boolean).join(' '), customerFirstName: c.firstName || '', customerLastName: c.lastName || '',
+      customerEmail: c.email || '', customerPhone: c.phone || '',
+      source: '', jobType: 'custom', description: j.description,
+      siteStreet: j.siteStreet, siteCity: j.siteCity, siteState: j.siteState, siteZip: j.siteZip,
+      assignedTo: 'u-jon', infoComplete: false, stage: 'quote-approved',
+      propertyType: 'commercial', workKind: 'install', businessName: j.businessName, pocTitle: c.pocTitle || '', siteName: j.siteName, ticketNo: '', poNo: '',
+      specialJurisdiction: false, jurisdiction: '', permitFee: 0, inspectionRequired: true, qmerit: {},
+      scopeOfWork: j.scopeOfWork,
+      jobNotes: [{ id: 'note-imp1201-' + j.id.slice(-2), text: j.note, authorName: 'Import (Claude)', timestamp: now }],
+      milestones: {}, electricalSnapshot: {}, chargerInfo: {}, utilityInfo: {}, appointments: [],
+      jobValue: { amount: j.amount, source: 'manual', quoteId: null, setAt: now, setBy: 'import-1201' },
+      spFolderDone: true,   // the project files already live under Active Commercial Leads — no residential lead folder
+      importedFrom: 'commercial-files-2026-12-01',
+      createdAt: j.createdAt, stageAt: j.stageAt || now, updatedAt: now
+    });
+    added.push(j.siteName);
+  });
+  if (added.length) saveLeads(arr);
+  try { localStorage.setItem(_COM_IMPORT_1201_KEY, now); } catch (_) {}
+  const msg = 'Commercial import: ' + added.length + ' job' + (added.length === 1 ? '' : 's') + ' added at Quote Approved' + (added.length ? ' (' + added.join('; ') + ')' : '') +
+    (skipped.length ? '. Already in the CRM, left alone: ' + skipped.join('; ') : '') + '.';
+  console.log('[GK] ' + msg);
+  try { if (typeof toast === 'function') toast(msg, 'success', 25000); } catch (_) {}
+  try { if (added.length && S.page === 'jobs' && !S.jobDetailId && typeof renderPipeline === 'function') renderPipeline(); } catch (_) {}
+  return { added: added.length, skipped: skipped.length };
+}
+
 // quiet=true is the timer path: no toast unless something actually changed.
 async function syncOutlookAppointments(quiet) {
   if (_olSyncRunning) return null;
@@ -41125,6 +41315,7 @@ function repairAcceptedPointer20260917() {
 // THROWS — i.e. saves silently stop. This only measures and warns (once per
 // session per level); it never deletes anything.
 const GK_LS_CAP = 5200000;
+const GK_LS_WARN_PCT = 90;   // storage notice shows at or above this (12-01h; was 75 amber / 90 red)
 function gkStorageUsage(){
   let n = 0, top = [];
   try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); const len = (k.length + (localStorage.getItem(k) || '').length); n += len; top.push([k, len]); } } catch (_) {}
@@ -41230,7 +41421,8 @@ function gkStorageCheck(){
   try {
     const u = gkStorageUsage();
     console.log('[GK] browser storage: ' + (u.chars/1e6).toFixed(2) + ' M chars (' + u.pct + '% of ~5.2 M)', u.top.map(t => t[0] + ' ' + (t[1]/1e6).toFixed(2) + 'M').join(' · '));
-    const lvl = u.pct >= 90 ? 2 : (u.pct >= 75 ? 1 : 0);
+    // crm-2026-12-01h (Jon): no notice below 90% — the 75% one came up daily at 78% with nothing to do about it.
+    const lvl = u.pct >= GK_LS_WARN_PCT ? 2 : 0;
     if (lvl > _gkStorageWarned) {
       _gkStorageWarned = lvl;
       _gkStorageBanner(u, lvl);   // crm-2026-11-21b: stays up until acknowledged (was a 3-second toast)
