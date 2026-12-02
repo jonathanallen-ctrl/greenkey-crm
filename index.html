@@ -1314,7 +1314,7 @@
       <!-- BUILD LABEL — BUMP THE TEXT ON EVERY PUSH (new date, or bump the letter for a same-day push).
            GitHub Pages can lag a push by a few minutes; this chip is how you know the deploy landed.
            If the chip doesn't show the expected build after Ctrl+F5, you're still on the old deploy. -->
-      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-01i</span>
+      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-01j</span>
       <div class="tright">
         <div class="swrap">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l3.5 3.5"/></svg>
@@ -28794,6 +28794,7 @@ async function _syncFromSP() {
   console.log('[GK] Synced from SharePoint:', Object.keys(fetched).length, 'keys', mergeStats, `(${nonMergeCount} overwritten)`);
   try { if (typeof repairAcceptedPointer20260917 === 'function') repairAcceptedPointer20260917(); } catch (_) {}
   try { if (typeof _comImport1201 === 'function') _comImport1201(); } catch (e) { console.warn('[GK] commercial import failed (will retry on the next sync):', e); }   // 12-01i, one-time
+  try { if (typeof _comImport1201Fix === 'function') _comImport1201Fix(); } catch (e) { console.warn('[GK] commercial import correction failed:', e); }   // 12-01j, one-time
   try { if (typeof repairSeedStages20260914 === 'function' && repairSeedStages20260914()) { if (S.page === 'jobs' && !S.jobDetailId && typeof renderPipeline === 'function') renderPipeline(); } } catch (_) {}   // 09-14b
 }
 
@@ -38395,11 +38396,11 @@ const _COM_IMPORT_1201 = {
    "siteState": "VA",
    "siteZip": "22030",
    "description": "200 kW DC fast charger — new 480Y/277 V 400 A CT-metered service and feeders (Lee Plaza)",
-   "scopeOfWork": "Furnish and install a new 480Y/277 V, 400 A CT-metered service and feeders for a 200 kW DC fast charger per the AMME Consulting drawings E-001 to E-102; set and terminate the customer-furnished charging station. Includes excavation and trenching, 4-inch service conduit, equipment rack, 400 A service breaker, two parallel feeders, grounding, charger base and transformer pad (concrete subcontractor), nine bollards, restriping and signage, Fairfax County permit and inspections, and field coordination with Dominion. Three trips, six field days.",
-   "amount": 50615,
+   "scopeOfWork": "Furnish and install a new 480Y/277 V, 400 A CT-metered service and feeders for a 200 kW DC fast charger per the AMME Consulting drawings E-001 to E-102 (as revised); set and terminate the customer-furnished charging station. Includes excavation and trenching, 4-inch service conduit, equipment rack, 400 A service breaker, two parallel feeders, grounding, charger base poured by GreenKey, bollards, restriping and signage, Fairfax County permit and inspections, and field coordination with Dominion. Dominion furnishes the transformer pad.",
+   "amount": 39500,
    "createdAt": "2026-10-28T16:00:00.000Z",
    "stageAt": null,
-   "note": "Imported 12/1/2026 from the project files (not entered through the CRM). Greenspot Lee Plaza DC fast charger — proposal Rev 1 dated 10/28/2026, total $50,615.00 (base $36,627.50 + station mounting allowance $8,237.50 + Dominion transformer pad $5,750.00). If Dominion furnishes the transformer pad the total drops by $5,000. Terms: 60% at signing, 40% on completion. Fairfax permit carried as a $500 allowance. Dominion WR# 4000037245. ⚠ No signed copy or deposit invoice was in the project folder on 12/1 — confirm the contract amount and record the deposit here when it arrives. Files: Sales and Marketing > Active Commercial Leads > 1. Walkdown Requested and RFPs > Greenspot - Lee Hwy Fairfax DCFC."
+   "note": "Imported 12/1/2026 from the project files and email (not entered through the CRM). Greenspot Lee Plaza DC fast charger — AGREED PRICE $39,500, per Jon's email to Max Limone of 11/11/2026 (\"Re: 11725 Lee Hwy - Fast Charger Installation\"); Max replied the same day that it works and that the contract follows once Dominion reconfirms. What changed from the $50,615 proposal (Rev 1, 10/28/2026): Dominion furnishes the transformer pad; GreenKey pours the charger base itself instead of using a concrete sub; rentals and travel tightened; and two design changes that need AMME's approval — all-PVC raceway (about $1,100) and two parallel sets of 300 kcmil aluminum in place of the 600 kcmil copper between the CT cabinet and the service breaker (about $2,500). If AMME does not approve one, that amount is added back. Terms in the proposal: 60% at signing, 40% on completion. Dominion WR# 4000037245. ⚠ No signed contract, updated proposal or deposit invoice was in the project folder on 12/1 — record the deposit here when it arrives. Files: Sales and Marketing > Active Commercial Leads > 1. Walkdown Requested and RFPs > Greenspot - Lee Hwy Fairfax DCFC."
   }
  ]
 };
@@ -38449,6 +38450,48 @@ function _comImport1201(){
   try { if (typeof toast === 'function') toast(msg, 'success', 25000); } catch (_) {}
   try { if (added.length && S.page === 'jobs' && !S.jobDetailId && typeof renderPipeline === 'function') renderPipeline(); } catch (_) {}
   return { added: added.length, skipped: skipped.length };
+}
+
+// crm-2026-12-01j: the first import (12-01i) carried Greenspot at the $50,615 proposal figure.
+// Jon, 10:35 PM 12/1: the job closed at $39,500 (his 11/11 email — Dominion furnishes the pad,
+// GreenKey pours the charger base). Correct a job that 12-01i already created — only while it
+// still holds exactly what the import wrote. One-time; safe to delete with the block above.
+const _COM_IMPORT_1201_FIX_KEY = 'gk_com_import_1201_fix';
+const _COM_IMPORT_1201_FIX = {
+ "id": "GK-2026-9120106",
+ "oldAmount": 50615,
+ "amount": 39500,
+ "oldNote": "Imported 12/1/2026 from the project files (not entered through the CRM). Greenspot Lee Plaza DC fast charger — proposal Rev 1 dated 10/28/2026, total $50,615.00 (base $36,627.50 + station mounting allowance $8,237.50 + Dominion transformer pad $5,750.00). If Dominion furnishes the transformer pad the total drops by $5,000. Terms: 60% at signing, 40% on completion. Fairfax permit carried as a $500 allowance. Dominion WR# 4000037245. ⚠ No signed copy or deposit invoice was in the project folder on 12/1 — confirm the contract amount and record the deposit here when it arrives. Files: Sales and Marketing > Active Commercial Leads > 1. Walkdown Requested and RFPs > Greenspot - Lee Hwy Fairfax DCFC.",
+ "note": "Imported 12/1/2026 from the project files and email (not entered through the CRM). Greenspot Lee Plaza DC fast charger — AGREED PRICE $39,500, per Jon's email to Max Limone of 11/11/2026 (\"Re: 11725 Lee Hwy - Fast Charger Installation\"); Max replied the same day that it works and that the contract follows once Dominion reconfirms. What changed from the $50,615 proposal (Rev 1, 10/28/2026): Dominion furnishes the transformer pad; GreenKey pours the charger base itself instead of using a concrete sub; rentals and travel tightened; and two design changes that need AMME's approval — all-PVC raceway (about $1,100) and two parallel sets of 300 kcmil aluminum in place of the 600 kcmil copper between the CT cabinet and the service breaker (about $2,500). If AMME does not approve one, that amount is added back. Terms in the proposal: 60% at signing, 40% on completion. Dominion WR# 4000037245. ⚠ No signed contract, updated proposal or deposit invoice was in the project folder on 12/1 — record the deposit here when it arrives. Files: Sales and Marketing > Active Commercial Leads > 1. Walkdown Requested and RFPs > Greenspot - Lee Hwy Fairfax DCFC.",
+ "oldScope": "Furnish and install a new 480Y/277 V, 400 A CT-metered service and feeders for a 200 kW DC fast charger per the AMME Consulting drawings E-001 to E-102; set and terminate the customer-furnished charging station. Includes excavation and trenching, 4-inch service conduit, equipment rack, 400 A service breaker, two parallel feeders, grounding, charger base and transformer pad (concrete subcontractor), nine bollards, restriping and signage, Fairfax County permit and inspections, and field coordination with Dominion. Three trips, six field days.",
+ "scope": "Furnish and install a new 480Y/277 V, 400 A CT-metered service and feeders for a 200 kW DC fast charger per the AMME Consulting drawings E-001 to E-102 (as revised); set and terminate the customer-furnished charging station. Includes excavation and trenching, 4-inch service conduit, equipment rack, 400 A service breaker, two parallel feeders, grounding, charger base poured by GreenKey, bollards, restriping and signage, Fairfax County permit and inspections, and field coordination with Dominion. Dominion furnishes the transformer pad."
+};
+function _comImport1201Fix(){
+  try { if (localStorage.getItem(_COM_IMPORT_1201_FIX_KEY)) return null; } catch (_) { return null; }
+  const me = (typeof _msal !== 'undefined' && _msal && (_msal.getAllAccounts()[0] || {}).username || '').toLowerCase();
+  if (me !== _COM_IMPORT_1201_OWNER) return null;
+  const F = _COM_IMPORT_1201_FIX, now = new Date().toISOString();
+  const arr = getLeads(); const i = arr.findIndex(l => l && l.id === F.id);
+  let changed = false;
+  if (i >= 0) {
+    const l = arr[i];
+    if (l.jobValue && l.jobValue.setBy === 'import-1201' && l.jobValue.amount === F.oldAmount) {
+      l.jobValue = { ...l.jobValue, amount: F.amount, setAt: now }; changed = true;
+      if (l.scopeOfWork === F.oldScope) l.scopeOfWork = F.scope;
+      const n = (Array.isArray(l.jobNotes) ? l.jobNotes : []).find(x => x && x.id === 'note-imp1201-06');
+      if (n && n.text === F.oldNote) { n.text = F.note; n.timestamp = now; }
+      l.updatedAt = now;
+    }
+  }
+  if (changed) saveLeads(arr);
+  try { localStorage.setItem(_COM_IMPORT_1201_FIX_KEY, now); } catch (_) {}
+  if (changed) {
+    const msg = 'Greenspot Lee Plaza corrected: Job Value $50,615 → $39,500 (the agreed price from the 11/11 email).';
+    console.log('[GK] ' + msg);
+    try { if (typeof toast === 'function') toast(msg, 'success', 20000); } catch (_) {}
+    try { if (S.page === 'jobs' && !S.jobDetailId && typeof renderPipeline === 'function') renderPipeline(); } catch (_) {}
+  }
+  return { changed };
 }
 
 // quiet=true is the timer path: no toast unless something actually changed.
