@@ -1314,7 +1314,7 @@
       <!-- BUILD LABEL — BUMP THE TEXT ON EVERY PUSH (new date, or bump the letter for a same-day push).
            GitHub Pages can lag a push by a few minutes; this chip is how you know the deploy landed.
            If the chip doesn't show the expected build after Ctrl+F5, you're still on the old deploy. -->
-      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-01j</span>
+      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-01k</span>
       <div class="tright">
         <div class="swrap">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l3.5 3.5"/></svg>
@@ -1386,7 +1386,7 @@
         <div class="sgrid" id="astats">
           <div class="sc ag"><div class="sl">Open Jobs</div><div class="sv" id="stat-open-jobs">0</div><div class="ss up">Active pipeline</div></div>
           <div class="sc aa"><div class="sl">Pending Quotes</div><div class="sv" id="stat-pending-quotes">0</div><div class="ss w">Awaiting approval</div></div>
-          <div class="sc ab"><div class="sl">This Month</div><div class="sv" id="stat-month-rev">$0</div><div class="ss">Revenue billed</div></div>
+          <div class="sc ab"><div class="sl">This Month</div><div class="sv" id="stat-month-rev">$0</div><div class="ss">Revenue billed</div><div class="ss" id="stat-month-rcv" style="margin-top:2px" title="Payments recorded in the CRM with a date in this month. Money that was never recorded on a job is not in this number."></div></div>
           <div class="sc ar" id="stat-overdue-tasks"><div class="sl">Overdue Tasks</div><div class="sv">0</div><div class="ss d">All clear</div></div>
           <div class="sc ar" id="stat-lost-card" onclick="navigate('reports');setTimeout(()=>{const t=document.querySelector('.rtab[data-rpt=\\'lost\\']');if(t)switchReport(t,'lost');},80)" style="cursor:pointer" title="View Lost Leads report">
             <div class="sl">Lost This Month</div>
@@ -16548,6 +16548,98 @@ function _syncAcceptedPointer(leadObj){
 function getJobValue(lead){
   return (lead && lead.jobValue && typeof lead.jobValue === 'object') ? lead.jobValue : null;
 }
+// ── crm-2026-12-01k: STAGE BILLING (Jon, 12/1: "we won't recognize any of that revenue until
+// sometime next year" — the five Fairbrook hotels bill 60% at signing, 40% at completion) ──
+// lead.billings = [{ id, kind:'deposit'|'progress'|'final', amount, date:'YYYY-MM-DD', invoiceNo, note, addedBy, addedAt }]
+// An INVOICE ISSUED, not money received (payments stay in lead.payments). Every revenue report
+// reads _revenueLines(), which counts each of these on its own date. Entered on the job page
+// (Job Value box) for commercial jobs. Residential jobs are untouched unless someone adds one.
+const BILL_KINDS = { deposit:'Deposit', progress:'Progress', final:'Final' };
+function getJobBillings(l){
+  return (l && Array.isArray(l.billings) ? l.billings : []).filter(b => b && isFinite(Number(b.amount)) && Number(b.amount) > 0 && /^\d{4}-\d{2}-\d{2}/.test(String(b.date || '')));
+}
+function _billAt(b){ return String(b.date).slice(0, 10) + 'T12:00:00'; }   // local noon — a date-only string would parse as UTC and slip to the day before
+function _billedTotal(l){ return getJobBillings(l).reduce((s, b) => s + Number(b.amount), 0); }
+function addJobBilling(leadId){
+  const g = id => document.getElementById(id + '-' + leadId);
+  const amt = Math.round(Number((g('jb-amt') || {}).value) * 100) / 100;
+  const date = String((g('jb-date') || {}).value || '').slice(0, 10);
+  const kind = BILL_KINDS[(g('jb-kind') || {}).value] ? g('jb-kind').value : 'deposit';
+  const invoiceNo = String((g('jb-no') || {}).value || '').trim().slice(0, 30);
+  if (!(amt > 0)) { toast('Enter the invoice amount', 'error'); return false; }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { toast('Enter the date on the invoice', 'error'); return false; }
+  const arr = getLeads(); const i = arr.findIndex(l => l.id === leadId); if (i < 0) return false;
+  const jv = getJobValueAmount(arr[i]); const already = _billedTotal(arr[i]);
+  if (jv && already + amt > jv + 0.5) { toast('That would bill ' + fmt$(already + amt) + ' against a Job Value of ' + fmt$(jv) + ' — raise the Job Value first, or check the amount.', 'error'); return false; }
+  const now = new Date().toISOString();
+  arr[i].billings = [...(Array.isArray(arr[i].billings) ? arr[i].billings : []),
+    { id: 'bill_' + Date.now() + '_' + Math.floor(Math.random() * 1e5), kind, amount: amt, date, invoiceNo, addedBy: (S.user && S.user.name) || '', addedAt: now }];
+  arr[i].updatedAt = now;
+  saveLeads(arr);
+  toast(BILL_KINDS[kind] + ' invoice of ' + fmt$(amt) + ' added — it counts as revenue for ' + new Date(date + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' }), 'success');
+  return true;
+}
+function removeJobBilling(leadId, billId){
+  const arr = getLeads(); const i = arr.findIndex(l => l.id === leadId); if (i < 0) return false;
+  const b = (arr[i].billings || []).find(x => x && x.id === billId); if (!b) return false;
+  if (!confirm('Remove the ' + (BILL_KINDS[b.kind] || '') + ' invoice of ' + fmt$(Number(b.amount)) + ' dated ' + b.date + ' from this job?\n\nIt will no longer count as revenue. This does not touch any payment, and it does not change QuickBooks.')) return false;
+  arr[i].billings = arr[i].billings.filter(x => !(x && x.id === billId));
+  arr[i].updatedAt = new Date().toISOString();
+  saveLeads(arr);
+  return true;
+}
+function _billingSecHtml(lead){
+  const id = lead.id; const bills = getJobBillings(lead);
+  if (workClassOf(lead) === 'residential' && !bills.length) return '';
+  const jv = getJobValueAmount(lead), billed = _billedTotal(lead), paid = (typeof _pcPaidTotal === 'function') ? _pcPaidTotal(lead) : 0;
+  const esc = v => escHtml(String(v == null ? '' : v));
+  const rows = bills.slice().sort((a, b) => String(a.date).localeCompare(String(b.date))).map(b =>
+    `<div style="display:flex;align-items:center;gap:6px;font-size:12px;padding:3px 0;border-bottom:1px solid var(--border)">
+      <span style="color:var(--text-muted);width:74px;flex-shrink:0">${esc(new Date(_billAt(b)).toLocaleDateString('en-US'))}</span>
+      <span style="flex:1;min-width:0">${esc(BILL_KINDS[b.kind] || 'Invoice')}${b.invoiceNo ? ' · #' + esc(b.invoiceNo) : ''}</span>
+      <strong>${fmt$(Number(b.amount))}</strong>
+      <button class="btn btn-g" style="padding:0 6px;font-size:11px;line-height:18px" title="Remove this invoice from the job" onclick="if(removeJobBilling('${id}','${esc(b.id)}'))renderJobDetail('${id}')">✕</button>
+    </div>`).join('');
+  const today = new Date(); const iso = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0');
+  return `<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border)">
+    <div style="font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-muted);margin-bottom:4px" title="Each invoice counts as revenue in the month of its date. Anything not yet invoiced counts on the day the job is marked paid.">Invoices issued</div>
+    ${rows || '<div style="font-size:12px;color:var(--text-muted);padding:2px 0 4px">None entered — the whole Job Value will count as revenue on the day the job is marked paid.</div>'}
+    <div style="font-size:11.5px;color:var(--text-secondary);margin:6px 0 8px">Invoiced <strong>${fmt$(billed)}</strong>${jv ? ' of ' + fmt$(jv) + ' · not yet invoiced <strong>' + fmt$(Math.max(0, jv - billed)) + '</strong>' : ''}<br>Payments recorded <strong>${fmt$(paid)}</strong></div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+      <select class="jd-fi" id="jb-kind-${id}" title="Which invoice this is">${Object.keys(BILL_KINDS).map(k => `<option value="${k}"${(k === (bills.length ? 'final' : 'deposit')) ? ' selected' : ''}>${BILL_KINDS[k]}</option>`).join('')}</select>
+      <input class="jd-fi" id="jb-amt-${id}" type="number" min="0" step="0.01" placeholder="Amount $" title="Amount on the invoice">
+      <input class="jd-fi" id="jb-date-${id}" type="date" value="${iso}" title="The date on the invoice — it decides which month the revenue lands in">
+      <input class="jd-fi" id="jb-no-${id}" placeholder="Invoice # (optional)" title="QuickBooks invoice number">
+    </div>
+    <button class="btn btn-g" style="margin-top:6px;padding:4px 11px;font-size:11.5px" onclick="if(addJobBilling('${id}'))renderJobDetail('${id}')">＋ Add invoice</button>
+  </div>`;
+}
+// One-time (12-01k): the five Fairbrook deposit invoices (QuickBooks 2250–2254, 11/16/2026, $8,058 each).
+// Only on the jobs the 12-01i import created, only while they have no invoices entered. Jon's sign-in, after a pull.
+const _COM_IMPORT_1201_BILLS_KEY = 'gk_com_import_1201_bills';
+const _COM_IMPORT_1201_BILLS = [ ['GK-2026-9120101','2250'], ['GK-2026-9120102','2251'], ['GK-2026-9120103','2252'], ['GK-2026-9120104','2253'], ['GK-2026-9120105','2254'] ];
+function _comImport1201Bills(){
+  try { if (localStorage.getItem(_COM_IMPORT_1201_BILLS_KEY)) return null; } catch (_) { return null; }
+  const me = (typeof _msal !== 'undefined' && _msal && (_msal.getAllAccounts()[0] || {}).username || '').toLowerCase();
+  if (me !== _COM_IMPORT_1201_OWNER) return null;
+  const arr = getLeads(); const now = new Date().toISOString(); let n = 0, missing = 0;
+  _COM_IMPORT_1201_BILLS.forEach(r => {
+    const l = arr.find(x => x && x.id === r[0]);
+    if (!l) { missing++; return; }
+    if (l.importedFrom !== 'commercial-files-2026-12-01' || (Array.isArray(l.billings) && l.billings.length)) return;
+    l.billings = [{ id: 'bill_imp1201_' + r[1], kind: 'deposit', amount: 8058, date: '2026-11-16', invoiceNo: r[1], addedBy: 'Import (Claude)', addedAt: now }];
+    l.updatedAt = now; n++;
+  });
+  if (missing === _COM_IMPORT_1201_BILLS.length) return null;   // the jobs are not here yet (import has not run) — try again on the next sync
+  if (n) saveLeads(arr);
+  try { localStorage.setItem(_COM_IMPORT_1201_BILLS_KEY, now); } catch (_) {}
+  if (n) {
+    const msg = 'Fairbrook deposit invoices added to ' + n + ' hotel job' + (n === 1 ? '' : 's') + ' ($8,058 each, dated 11/16/2026) — they now count as November revenue.';
+    console.log('[GK] ' + msg);
+    try { if (typeof toast === 'function') toast(msg, 'success', 20000); } catch (_) {}
+  }
+  return { added: n };
+}
 function getJobValueAmount(lead){
   const v = getJobValue(lead);
   return (v && typeof v.amount === 'number' && isFinite(v.amount)) ? v.amount : 0;
@@ -16662,7 +16754,7 @@ function _renderJobRail(lead){
       ${inv
         ? `<span style="font-size:11.5px;font-weight:600;color:var(--green)" title="${(lead.invoiced && lead.invoiced.auto)?'Marked automatically when payments covered the job total':'Marked by hand'}">💰 Paid${(lead.invoiced && lead.invoiced.auto)?' · auto':''}</span><button class="btn btn-g" style="padding:3px 9px;font-size:11px" onclick="markJobInvoiced('${id}',false);renderJobDetail('${id}')">Undo</button>`
         : `<button class="btn btn-p" style="padding:3px 11px;font-size:11.5px" title="Marks itself when recorded payments cover the job total — this button is for jobs paid outside the CRM" onclick="if(markJobInvoiced('${id}',true))renderJobDetail('${id}')">Mark paid</button>`}
-    </div>${srcTag}
+    </div>${srcTag}${_billingSecHtml(lead)}
   </div></div>`;
   const addr=_jobSiteAddress(lead);
   const earthUrl = addr ? `https://earth.google.com/web/search/${encodeURIComponent(addr)}` : '';
@@ -22048,6 +22140,18 @@ function _revenueLines(period){
   _maybeBackfillJobValues();
   const out=[];
   getLeadsAll().forEach(l=>{
+    // crm-2026-12-01k STAGE BILLING: a job with invoices entered on it (lead.billings) counts
+    // each invoice in the month it was issued; whatever is left of the Job Value counts on the
+    // day the job is marked paid. A job with no invoices entered counts as before.
+    const _bills = getJobBillings(l);
+    if (_bills.length) {
+      let _sum = 0;
+      const _push = (amt, at, extra) => { if (period && !inPeriod(at, period)) return;
+        out.push(Object.assign({ leadId:l.id, customerId:l.customerId, jobType:l.jobType, source:l.source, quoteTotal:amt, invoiceDate:at, updatedAt:at, status:'invoiced', staged:true }, extra)); };
+      _bills.forEach(b => { const a = Number(b.amount); _sum += a; _push(a, _billAt(b), { billId:b.id, billKind:b.kind, invoiceNo:b.invoiceNo || '' }); });
+      if (isJobInvoiced(l)) { const rem = Math.round((getJobValueAmount(l) - _sum) * 100) / 100; if (rem > 0.5) _push(rem, (l.invoiced && l.invoiced.at) || l.updatedAt, { billKind:'remainder' }); }
+      return;
+    }
     if (!isJobInvoiced(l)) return;
     const amt = getJobValueAmount(l); if (!amt) return;
     const at = (l.invoiced && l.invoiced.at) || l.updatedAt;
@@ -22115,6 +22219,15 @@ function updateDashboardWidget() {
                        .reduce((s,q)=>s+(q.quoteTotal||0),0);
     const mrEl = document.getElementById('stat-month-rev');
     if (mrEl) mrEl.textContent = fmtDollar(mRev);
+    // crm-2026-12-01k: money actually recorded this month, beside what was billed
+    try {
+      let mRcv = 0;
+      getLeadsAll().forEach(l => { getJobPayments(l).concat(Array.isArray(l.priorPayments) ? l.priorPayments : []).forEach(pm => {
+        const a = pm && Number(pm.amount); const at = pm && (pm.collectedAt || pm.recordedAt || pm.at);
+        if (isFinite(a) && a > 0 && at && new Date(at) >= ms) mRcv += a; }); });
+      const rcEl = document.getElementById('stat-month-rcv');
+      if (rcEl) rcEl.textContent = 'Payments recorded ' + fmtDollar(mRcv);
+    } catch (_) {}
 
     // Lost This Month — count + estimated lost revenue (most recent quote per lead)
     const lostThisMonth = leads.filter(l => l.lostInfo?.isLost && l.lostInfo.lostAt && new Date(l.lostInfo.lostAt) >= ms);
@@ -22147,7 +22260,8 @@ function updateDashboardWidget() {
     } else {
       pipeWrap.innerHTML = recent.map(l=>{
         const c=custs.find(x=>x.id===l.customerId);
-        const name=c?custFullName(c):(l.customerName||'Unknown');
+        let name=c?custFullName(c):(l.customerName||'Unknown');
+        try { const _t = leadCardTitle(l); if (_t.cls !== 'residential' && _t.main) name = _t.main; } catch (_) {}   // 12-01k: company — site on commercial jobs
         return `<div class="task-row" style="padding:10px 14px;cursor:pointer" onclick="openLeadDetail('${l.id}')">
           <div class="task-body">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
@@ -28795,6 +28909,7 @@ async function _syncFromSP() {
   try { if (typeof repairAcceptedPointer20260917 === 'function') repairAcceptedPointer20260917(); } catch (_) {}
   try { if (typeof _comImport1201 === 'function') _comImport1201(); } catch (e) { console.warn('[GK] commercial import failed (will retry on the next sync):', e); }   // 12-01i, one-time
   try { if (typeof _comImport1201Fix === 'function') _comImport1201Fix(); } catch (e) { console.warn('[GK] commercial import correction failed:', e); }   // 12-01j, one-time
+  try { if (typeof _comImport1201Bills === 'function') _comImport1201Bills(); } catch (e) { console.warn('[GK] deposit-invoice import failed:', e); }   // 12-01k, one-time
   try { if (typeof repairSeedStages20260914 === 'function' && repairSeedStages20260914()) { if (S.page === 'jobs' && !S.jobDetailId && typeof renderPipeline === 'function') renderPipeline(); } } catch (_) {}   // 09-14b
 }
 
@@ -30985,7 +31100,7 @@ const ARCH_BATCH = 25;
 const ARCH_LK = { customerId:'c', source:'s', jobType:'t', createdAt:'ca', updatedAt:'ua', description:'d', customerName:'n',
   customerPhone:'p', customerEmail:'e', phone:'p2', email:'e2', siteStreet:'a1', siteCity:'a2', siteState:'a3', siteZip:'a4',
   siteName:'sn', address:'ad', businessName:'b', propertyType:'pt', workKind:'wk', specialJurisdiction:'sj', infoComplete:'ic',
-  invoiced:'iv', jobValue:'jv', lostInfo:'li', payment:'py', payments:'ps', priorPayments:'pp', voidedPayments:'vp',
+  invoiced:'iv', jobValue:'jv', billings:'bl', lostInfo:'li', payment:'py', payments:'ps', priorPayments:'pp', voidedPayments:'vp',
   poNo:'po', ticketNo:'tk', webInboxId:'wi', webInboxIds:'ws', deleted:'x' };
 const ARCH_QK = { id:'i', customerId:'c', billToCustomerId:'b', customerName:'n', status:'st', type:'ty', jobType:'t', source:'s',
   quoteTotal:'qt', preProcessingTotal:'pr', paymentProcessingFee:'pf', laborAndMaterials:'lm', qmeritFee:'qf', permitFee:'pm',
