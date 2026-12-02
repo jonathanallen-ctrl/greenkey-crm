@@ -1314,7 +1314,7 @@
       <!-- BUILD LABEL — BUMP THE TEXT ON EVERY PUSH (new date, or bump the letter for a same-day push).
            GitHub Pages can lag a push by a few minutes; this chip is how you know the deploy landed.
            If the chip doesn't show the expected build after Ctrl+F5, you're still on the old deploy. -->
-      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-01e</span>
+      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-01f</span>
       <div class="tright">
         <div class="swrap">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l3.5 3.5"/></svg>
@@ -1636,6 +1636,7 @@
           <button class="rtab"        data-rpt="thismonth"    onclick="switchReport(this,'thismonth')">This Month</button>
           <button class="rtab"        data-rpt="overdue"      onclick="switchReport(this,'overdue')">Overdue Tasks</button>
           <button class="rtab"        data-rpt="revenue"      onclick="switchReport(this,'revenue')">Revenue by Type</button>
+          <button class="rtab"        data-rpt="revtrend"     onclick="switchReport(this,'revtrend')">Revenue Trend</button>
           <button class="rtab"        data-rpt="royalty"      onclick="switchReport(this,'royalty')">Qmerit Fees</button>
           <button class="rtab"        data-rpt="margins"      onclick="switchReport(this,'margins')">Margin Summary</button>
           <button class="rtab"        data-rpt="jurisdiction" onclick="switchReport(this,'jurisdiction')">By Jurisdiction</button>
@@ -27284,6 +27285,7 @@ function renderCurrentReport() {
     case 'thismonth':    body.innerHTML = rptThisMonth(period);    break;
     case 'overdue':      body.innerHTML = rptOverdueTasks();       break;
     case 'revenue':      body.innerHTML = rptRevenueByType(period);break;
+    case 'revtrend':     body.innerHTML = rptRevenueTrend();       break;
     case 'royalty':      body.innerHTML = rptQmeritRoyalty(period);break;
     case 'margins':      body.innerHTML = rptMargins(period);      break;
     case 'jurisdiction': body.innerHTML = rptJurisdiction();       break;
@@ -27445,6 +27447,169 @@ function rptRevenueByType(period) {
   <tbody>${rows}</tbody>
   <tfoot><tr style="border-top:2px solid var(--border)"><td colspan="2" style="padding:8px 14px;font-weight:600">Total</td><td style="padding:8px 14px;font-family:var(--mono);text-align:right;font-weight:700;color:var(--green)">${fmtDollar(total)}</td><td colspan="2"></td></tr></tfoot>
   </table></div>`;
+}
+
+// ── 4b. REVENUE TREND BY LEAD SOURCE (crm-2026-12-01f) ──
+// Jon, 12/1: "Is there any way to see a trend of revenue by month by lead source?
+// I'd like a trend of that by quarter, year, and multi year."
+// Same revenue definition as every other report (_revenueLines): one Job Value per
+// job, counted when the job is marked Invoiced, dated by the invoiced date. Works
+// on archived jobs too (getLeadsAll stand-ins carry source / job value / invoiced).
+// Has its OWN two controls (group by, range) — the page's period box does not apply.
+// ⚠ HISTORY: the CRM only holds dollar amounts from April 2026 on (12/1 backup:
+// 153 invoiced jobs, all 2026). The 553 jobs imported from 2024–2025 have a source
+// and dates but NO job value, so they add nothing here. A true multi-year trend
+// needs those years loaded from the books — not built.
+// ⚠ COLORS follow the SOURCE, never its rank (a source keeps its color whatever is
+// filtered). Eight fixed slots; any other source folds into "Other". Palette checked
+// with the dataviz validator against both CRM surfaces (#181c25 dark, #ffffff light).
+const RT_SOURCE_ORDER = ['Website','Qmerit','Phone','Treehouse','Electrum','AF1','Tesla','Red E Charge'];
+const RT_COLORS = {
+  dark:  ['#338ced','#e76624','#00a888','#d28e05','#e24d8b','#0aac23','#9887ef','#eb6263'],
+  light: ['#257de0','#f47230','#00b894','#f2a600','#ee7fac','#008a17','#6a4ce2','#ec4647']
+};
+const RT_OTHER = { dark:'#6b7483', light:'#9aa3af' };
+let _rtState = { grp:'month', range:'12m' };
+function _rtSet(k, v){ _rtState[k] = v; renderCurrentReport(); }
+function _rtTheme(){ return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark'; }
+function _rtColor(src){ const i = RT_SOURCE_ORDER.indexOf(src); const t = _rtTheme(); return i >= 0 ? RT_COLORS[t][i] : RT_OTHER[t]; }
+function _rtSrc(s){ return RT_SOURCE_ORDER.includes(s) ? s : 'Other'; }
+function _rtMoney(n){ return '$' + Math.round(n || 0).toLocaleString('en-US'); }
+function _rtKey(d, grp){
+  const y = d.getFullYear(), m = d.getMonth();
+  return grp === 'year' ? String(y) : grp === 'quarter' ? (y + '-Q' + (Math.floor(m / 3) + 1)) : (y + '-' + String(m + 1).padStart(2, '0'));
+}
+function _rtLabel(key, grp){
+  if (grp === 'year') return key;
+  if (grp === 'quarter') return key.slice(5) + ' ' + key.slice(0, 4);
+  return ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][parseInt(key.slice(5), 10) - 1] + ' ' + key.slice(0, 4);
+}
+// First day of the bucket that holds `d`, and the first day of the next bucket.
+function _rtFloor(d, grp){ const y = d.getFullYear(), m = d.getMonth(); return grp === 'year' ? new Date(y, 0, 1) : grp === 'quarter' ? new Date(y, Math.floor(m / 3) * 3, 1) : new Date(y, m, 1); }
+function _rtNext(d, grp){ const y = d.getFullYear(), m = d.getMonth(); return grp === 'year' ? new Date(y + 1, 0, 1) : grp === 'quarter' ? new Date(y, m + 3, 1) : new Date(y, m + 1, 1); }
+function _rtData(now){
+  now = now || new Date();
+  const grp = ['month','quarter','year'].includes(_rtState.grp) ? _rtState.grp : 'month';
+  const lines = _revenueLines().map(q => ({ d: new Date(q.invoiceDate || q.updatedAt), amt: q.quoteTotal || 0, src: _rtSrc(q.source || '') }))
+    .filter(x => !isNaN(x.d.getTime()) && x.amt);
+  const first = lines.length ? new Date(Math.min(...lines.map(x => x.d.getTime()))) : null;
+  const y = now.getFullYear(), m = now.getMonth();
+  let start;
+  switch (_rtState.range) {
+    case 'ytd': start = new Date(y, 0, 1); break;
+    case '2y':  start = new Date(y - 1, 0, 1); break;
+    case '3y':  start = new Date(y - 2, 0, 1); break;
+    case 'all': start = first || new Date(y, 0, 1); break;
+    default:    start = new Date(y, m - 11, 1);
+  }
+  start = _rtFloor(start, grp);
+  const buckets = [], idx = {};
+  for (let c = start, guard = 0; c <= now && guard < 400; c = _rtNext(c, grp), guard++) {
+    const key = _rtKey(c, grp);
+    const b = { key, label: _rtLabel(key, grp), by: {}, total: 0, count: 0, partial: _rtNext(c, grp) > now };
+    idx[key] = b; buckets.push(b);
+  }
+  const bySource = {}; let total = 0, count = 0;
+  lines.forEach(x => {
+    if (x.d < start || x.d > now) return;
+    const b = idx[_rtKey(x.d, grp)]; if (!b) return;
+    b.by[x.src] = (b.by[x.src] || 0) + x.amt; b.total += x.amt; b.count++;
+    bySource[x.src] = (bySource[x.src] || 0) + x.amt; total += x.amt; count++;
+  });
+  // Column / stack order = the fixed source order (color follows the source); "Other" last.
+  const sources = RT_SOURCE_ORDER.filter(s => bySource[s] > 0).concat(bySource.Other > 0 ? ['Other'] : []);
+  return { grp, buckets, sources, bySource, total, count, first, start };
+}
+function _rtTipShow(ev, el){
+  let t = document.getElementById('rt-tip');
+  if (!t) { t = document.createElement('div'); t.id = 'rt-tip';
+    t.style.cssText = 'position:fixed;z-index:9999;pointer-events:none;background:var(--bg-elevated);color:var(--text-primary);border:1px solid var(--border-light);border-radius:6px;padding:6px 9px;font-size:12px;line-height:1.45;box-shadow:0 4px 14px rgba(0,0,0,.25);max-width:260px';
+    document.body.appendChild(t); }
+  t.innerHTML = el.getAttribute('data-tip') || '';
+  t.style.display = 'block';
+  const w = t.offsetWidth || 180, x = Math.min(ev.clientX + 14, window.innerWidth - w - 8);
+  t.style.left = Math.max(8, x) + 'px'; t.style.top = Math.max(8, ev.clientY - 10 - (t.offsetHeight || 40)) + 'px';
+}
+function _rtTipHide(){ const t = document.getElementById('rt-tip'); if (t) t.style.display = 'none'; }
+function _rtChart(d){
+  const B = d.buckets, n = B.length;
+  const max = Math.max(1, ...B.map(b => b.total));
+  // a round axis top: 1 / 2 / 2.5 / 5 × 10^k
+  const pow = Math.pow(10, Math.floor(Math.log10(max))); const f = max / pow;
+  const top = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * pow;
+  const W = 960, H = 300, L = 58, R = 12, T = 22, Bm = 34, pw = W - L - R, ph = H - T - Bm;
+  const slot = pw / n, bw = Math.max(4, Math.min(46, slot * 0.62));
+  const yOf = v => T + ph - (v / top) * ph;
+  const ink = 'var(--text-secondary)', grid = 'var(--border)';
+  const short = v => v >= 1000 ? '$' + (v / 1000).toLocaleString('en-US', { maximumFractionDigits: 1 }) + 'k' : '$' + Math.round(v);
+  let g = '';
+  [0, 0.25, 0.5, 0.75, 1].forEach(t => { const v = top * t, yy = yOf(v);
+    g += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="${grid}" stroke-width="1"${t ? ' stroke-dasharray="2 4"' : ''}/><text x="${L - 8}" y="${yy + 4}" text-anchor="end" font-size="11" fill="${ink}">${short(v)}</text>`; });
+  const every = Math.max(1, Math.ceil(n / 14));     // thin the x labels so they never collide
+  const showTotals = n <= 14;
+  B.forEach((b, i) => {
+    const cx = L + slot * i + slot / 2, x0 = cx - bw / 2;
+    let acc = 0;
+    const segs = d.sources.filter(s => b.by[s] > 0);
+    segs.forEach((s, k) => {
+      const v = b.by[s], y1 = yOf(acc + v), y0 = yOf(acc); acc += v;
+      const gap = k < segs.length - 1 ? 2 : 0;                       // 2px surface gap between segments
+      const hgt = Math.max(1, (y0 - y1) - gap), topSeg = k === segs.length - 1;
+      const tip = `<strong>${escHtml(b.label)}${b.partial ? ' (to date)' : ''}</strong><br>${escHtml(s)}: ${_rtMoney(v)} (${b.total ? Math.round(v / b.total * 100) : 0}%)<br>Period total: ${_rtMoney(b.total)} · ${b.count} job${b.count === 1 ? '' : 's'}`;
+      const r = topSeg ? Math.min(4, bw / 2, hgt) : 0;
+      const path = r ? `M${x0},${y1 + gap + hgt} V${y1 + gap + r} Q${x0},${y1 + gap} ${x0 + r},${y1 + gap} H${x0 + bw - r} Q${x0 + bw},${y1 + gap} ${x0 + bw},${y1 + gap + r} V${y1 + gap + hgt} Z`
+                     : `M${x0},${y1 + gap} H${x0 + bw} V${y1 + gap + hgt} H${x0} Z`;
+      g += `<path d="${path}" fill="${_rtColor(s)}"${b.partial ? ' opacity="0.62"' : ''} data-tip="${escHtml(tip)}" onmousemove="_rtTipShow(event,this)" onmouseleave="_rtTipHide()" style="cursor:default"></path>`;
+    });
+    if (showTotals && b.total > 0) g += `<text x="${cx}" y="${yOf(b.total) - 6}" text-anchor="middle" font-size="11" fill="var(--text-primary)">${short(b.total)}</text>`;
+    if (i % every === 0 || i === n - 1) g += `<text x="${cx}" y="${H - 12}" text-anchor="middle" font-size="11" fill="${ink}">${escHtml(d.grp === 'month' ? b.label.replace(' 20', " '") : b.label)}</text>`;
+  });
+  const legend = d.sources.map(s => `<span style="display:inline-flex;align-items:center;gap:6px;margin-right:14px;font-size:12px;color:var(--text-secondary)"><span style="width:10px;height:10px;border-radius:2px;background:${_rtColor(s)};display:inline-block"></span>${escHtml(s)}</span>`).join('');
+  return `<div style="padding:10px 18px 4px">${legend}${B.some(b => b.partial) ? '<span style="font-size:11.5px;color:var(--text-muted)">· lighter bar = period still in progress</span>' : ''}</div>
+    <div style="padding:0 10px 6px;overflow-x:auto"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Revenue by lead source per ${d.grp}" style="width:100%;min-width:${Math.max(520, n * 26)}px;height:auto;display:block">${g}</svg></div>`;
+}
+function rptRevenueTrend(){
+  const d = _rtData();
+  const opt = (k, list) => `<select class="psel" onchange="_rtSet('${k}',this.value)" style="min-width:150px">${list.map(([v, l]) => `<option value="${v}"${_rtState[k] === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+  const controls = `<div style="padding:12px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+    <span style="font-size:12px;color:var(--text-muted)">Group by</span>${opt('grp', [['month','Month'],['quarter','Quarter'],['year','Year']])}
+    <span style="font-size:12px;color:var(--text-muted);margin-left:8px">Range</span>${opt('range', [['12m','Last 12 months'],['ytd','This year'],['2y','Last year + this year'],['3y','Last 3 years'],['all','All time']])}
+    <span style="font-size:11.5px;color:var(--text-muted);margin-left:auto">These two boxes drive this report — the period box at the top does not.</span>
+  </div>`;
+  const firstTxt = d.first ? _rtLabel(_rtKey(d.first, 'month'), 'month') : '';
+  const note = `<div style="padding:8px 18px 14px;font-size:11.5px;color:var(--text-muted);line-height:1.5">Revenue = the Job Value of each job marked Invoiced, dated by its invoiced date — the same rule as the other revenue reports.${firstTxt ? ` The earliest invoiced job on record is ${firstTxt}; jobs from before the CRM tracked Job Value (2024–2025 imports) carry no dollar amount and are not in these numbers.` : ''}</div>`;
+  if (!d.count) return controls + emptyRpt('No invoiced revenue in this range.') + note;
+  const done = d.buckets.filter(b => !b.partial);
+  const avg = done.length ? done.reduce((t, b) => t + b.total, 0) / done.length : 0;
+  const best = d.buckets.slice().sort((a, b) => b.total - a.total)[0];
+  const topSrc = d.sources.slice().sort((a, b) => d.bySource[b] - d.bySource[a])[0];
+  const unit = d.grp;
+  const tile = (lbl, val, sub) => `<div><div style="font-size:11px;font-weight:500;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px">${lbl}</div><div style="font-size:22px;font-weight:700;font-family:var(--mono);color:var(--text-primary);letter-spacing:-0.5px">${val}</div>${sub ? `<div style="font-size:11.5px;color:var(--text-muted)">${sub}</div>` : ''}</div>`;
+  const tiles = `<div style="padding:14px 18px;border-bottom:1px solid var(--border);display:flex;gap:34px;flex-wrap:wrap">
+    ${tile('Total revenue', _rtMoney(d.total), d.count + ' job' + (d.count === 1 ? '' : 's'))}
+    ${tile('Average per ' + unit, done.length ? _rtMoney(avg) : '—', done.length ? 'over ' + done.length + ' completed ' + unit + (done.length === 1 ? '' : 's') : 'no completed ' + unit + ' yet')}
+    ${tile('Best ' + unit, _rtMoney(best.total), escHtml(best.label))}
+    ${tile('Top source', escHtml(topSrc), _rtMoney(d.bySource[topSrc]) + ' · ' + Math.round(d.bySource[topSrc] / d.total * 100) + '%')}
+  </div>`;
+  const td = 'padding:7px 14px;font-family:var(--mono);text-align:right;font-size:12.5px';
+  const rows = d.buckets.map((b, i) => {
+    const prev = i > 0 ? d.buckets[i - 1] : null;
+    let chg = '—';
+    if (prev && prev.total > 0 && !b.partial) { const p = (b.total - prev.total) / prev.total * 100; chg = Math.abs(p) > 999 ? `${p >= 0 ? '▲' : '▼'} over 999%` : `${p >= 0 ? '▲' : '▼'} ${Math.abs(p).toFixed(0)}%`; }
+    else if (b.partial) chg = 'in progress';
+    return `<tr${b.partial ? ' style="opacity:0.75"' : ''}>
+      <td style="padding:7px 14px;font-size:12.5px;white-space:nowrap">${escHtml(b.label)}${b.partial ? ' <span style="font-size:10.5px;color:var(--text-muted)">(to date)</span>' : ''}</td>
+      ${d.sources.map(s => `<td style="${td};color:${b.by[s] ? 'var(--text-primary)' : 'var(--text-muted)'}">${b.by[s] ? _rtMoney(b.by[s]) : '—'}</td>`).join('')}
+      <td style="${td};font-weight:700">${_rtMoney(b.total)}</td>
+      <td style="${td}">${b.count}</td>
+      <td style="${td};color:var(--text-secondary)">${chg}</td>
+    </tr>`;
+  }).join('');
+  const head = `${TH(d.grp === 'year' ? 'Year' : d.grp === 'quarter' ? 'Quarter' : 'Month')}${d.sources.map(s => THR(`<span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${_rtColor(s)};margin-right:5px"></span>${escHtml(s)}`)).join('')}${THR('Total')}${THR('Jobs')}${THR('vs prior')}`;
+  const foot = `<tr style="border-top:2px solid var(--border)"><td style="padding:8px 14px;font-weight:600">Total</td>${d.sources.map(s => `<td style="${td};font-weight:600">${_rtMoney(d.bySource[s])}</td>`).join('')}<td style="${td};font-weight:700">${_rtMoney(d.total)}</td><td style="${td};font-weight:600">${d.count}</td><td></td></tr>
+    <tr><td style="padding:4px 14px 10px;font-size:11.5px;color:var(--text-muted)">Share</td>${d.sources.map(s => `<td style="${td};padding-top:4px;color:var(--text-muted)">${Math.round(d.bySource[s] / d.total * 100)}%</td>`).join('')}<td></td><td></td><td></td></tr>`;
+  return controls + tiles + _rtChart(d)
+    + `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody><tfoot>${foot}</tfoot></table></div>` + note;
 }
 
 // ── 5. QMERIT FEES ──
@@ -27701,6 +27866,13 @@ function exportReportCSV() {
       rows=[['Task','Job ID','Customer','Due Date','Days Overdue','Priority']];
       tasks.forEach(t=>{const lead=t.linkedId?leads.find(l=>l.id===t.linkedId):null;const cust=lead?custs.find(c=>c.id===lead.customerId):null;const daysOver=Math.floor((new Date(today)-new Date(t.dueDate))/86400000);rows.push([t.title,t.linkedId||'',cust?custFullName(cust):'',t.dueDate,daysOver,t.priority||'normal']);});
       filename='overdue-tasks';break;
+    }
+    case 'revtrend':{
+      const d=_rtData();
+      rows=[['Period',...d.sources,'Total','Jobs']];
+      d.buckets.forEach(b=>rows.push([b.label+(b.partial?' (to date)':''),...d.sources.map(s=>Math.round((b.by[s]||0)*100)/100),Math.round(b.total*100)/100,b.count]));
+      rows.push(['Total',...d.sources.map(s=>Math.round((d.bySource[s]||0)*100)/100),Math.round(d.total*100)/100,d.count]);
+      filename='revenue-trend-by-source-'+_rtState.grp;break;
     }
     case 'royalty':{
       const feeLines=_qmeritFeeLines(period);
