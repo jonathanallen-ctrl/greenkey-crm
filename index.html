@@ -1314,7 +1314,7 @@
       <!-- BUILD LABEL — BUMP THE TEXT ON EVERY PUSH (new date, or bump the letter for a same-day push).
            GitHub Pages can lag a push by a few minutes; this chip is how you know the deploy landed.
            If the chip doesn't show the expected build after Ctrl+F5, you're still on the old deploy. -->
-      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-01f</span>
+      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-01g</span>
       <div class="tright">
         <div class="swrap">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l3.5 3.5"/></svg>
@@ -1938,10 +1938,13 @@ function getJobType(id){ return JOB_TYPES.find(t => t.id === id) || null; }
 const INSP_SUPPORT = { hours: 3, rate: 100, desc: 'Inspection support — 1 tech' };
 const INSP_LABOR_SINCE = '2026-12-02T03:00:00.000Z';   // 10 PM ET 12/1/2026 — quotes created before this were priced the old way
 function _inspSupportApplies(q){
+  if (q && Array.isArray(q.lines) && q.lines.some(l => l && l.header && l.nsv)) return false;   // 12-01g: the new-service card prices its own two inspection trips
   return !!(q && q.inspLaborV && INSP_PRESENCE_TYPES.includes(q.jobType) && !q.specialJurisdiction);
 }
 function _inspSupportAmt(q){ return _inspSupportApplies(q) ? INSP_SUPPORT.hours * INSP_SUPPORT.rate : 0; }
 function _isInspLaborLine(l){ return !!l && /^inspection support/i.test(String(l.desc || '').trim()); }
+// Labor that is not install-day time (inspection trips, up-front coordination) — kept out of the job's scheduled duration.
+function _isOffInstallLaborLine(l){ return _isInspLaborLine(l) || (!!l && /^(service inspection|final inspection|utility coordination and permitting)/i.test(String(l.desc || '').trim())); }
 // Detailed quote: add the labor line once; take it back off if the job turns out to
 // be in Stafford / Spotsylvania (the $500 permit there already covers the trip).
 function _inspSeedLabor(q){
@@ -10886,7 +10889,12 @@ const NEWSERVICE_PRICING = {
   groundRod:22.06, bareCu6:0.86, gecFt:20, bondBridge:12,
   surge:120, surgeMarkup:40,
   branchBreaker:7.61, misc:50,
-  hoursInstall:{oh:8, ug:7}, hoursReturnBase:2, hoursReturnPerCircuit:0.25,
+  // crm-2026-12-01g (Jon): a new service is FOUR trips — two crew, two one-person:
+  //   1 install (crew, 6 h)  2 service inspection (1 tech, up to 2 h)
+  //   3 move the circuits after the utility connects (crew, 2 h)  4 final inspection (1 tech, 2 h)
+  // plus one-person time up front for utility coordination and permitting.
+  hoursInstall:{oh:6, ug:6}, hoursReturnBase:2, hoursReturnPerCircuit:0.25, returnFreeCircuits:2,
+  hoursSvcInsp:2, hoursFinalInsp:2, hoursAdmin:2, crewRate:160, soloRate:100,
   // Complexity presets — the dollar amount fills the box and can be typed over.
   cx:{
     oh:[ ['none','None — standard mast',0,''],
@@ -10903,7 +10911,7 @@ const NEWSERVICE_PRICING = {
   }
 };
 function _nsvCx(type,key){ const L=NEWSERVICE_PRICING.cx[type==='ug'?'ug':'oh']; return L.find(c=>c[0]===key)||L[0]; }
-function _nsvReturnDefault(circ, existing){ const P=NEWSERVICE_PRICING; return existing ? Math.round((P.hoursReturnBase + P.hoursReturnPerCircuit*circ)*2)/2 : 0; }
+function _nsvReturnDefault(circ, existing){ const P=NEWSERVICE_PRICING; return existing ? Math.round((P.hoursReturnBase + P.hoursReturnPerCircuit*Math.max(0,circ-P.returnFreeCircuits))*2)/2 : 0; }
 function _nsvNorm(o){
   o=o||{};
   const P=NEWSERVICE_PRICING;
@@ -10911,9 +10919,9 @@ function _nsvNorm(o){
   const type = o.type==='ug'?'ug':'oh';
   const amps=[100,150,200].includes(parseInt(o.amps))?parseInt(o.amps):200;
   const existing = o.existing===false||o.existing==='no' ? false : true;
-  const circ=Math.min(42,Math.round(num(o.circ, existing?4:0)));
+  const circ=Math.min(42,Math.round(num(o.circ, existing?1:0)));
   const cxKey=_nsvCx(type,o.cx)[0];
-  return { v:1, type, amps,
+  return { v:2, type, amps,
     env:o.env==='outdoor'?'outdoor':'indoor',
     mastFt:Math.round(num(o.mastFt,10)),
     roof:['through','wall'].includes(o.roof)?o.roof:'through',
@@ -10926,6 +10934,7 @@ function _nsvNorm(o){
     existing, circ,
     cx:cxKey, cxAmt:Math.round(num(o.cxAmt,_nsvCx(type,cxKey)[2])), cxNote:String(o.cxNote||'').trim().slice(0,200),
     hours:num(o.hours,P.hoursInstall[type]), hours2:num(o.hours2,_nsvReturnDefault(circ,existing)),
+    hInsp:num(o.hInsp,P.hoursSvcInsp), hFinal:num(o.hFinal,existing?P.hoursFinalInsp:0), hAdmin:num(o.hAdmin,P.hoursAdmin),
     utility:String(o.utility||'').trim().slice(0,60),
     where:String(o.where||'').trim().slice(0,160) };
 }
@@ -10936,7 +10945,7 @@ function _nsvRead(){
     trenchFt:g('nsv-tft')?.value, trench:g('nsv-tm')?.value, m2p:g('nsv-m2p')?.value, m2pFt:g('nsv-m2pft')?.value,
     meter:g('nsv-meter')?.value, living:g('nsv-living')?.value, existing:g('nsv-existing')?.value, circ:g('nsv-circ')?.value,
     cx:g('nsv-cx')?.value, cxAmt:g('nsv-cxamt')?.value, cxNote:g('nsv-cxnote')?.value,
-    hours:g('nsv-hours')?.value, hours2:g('nsv-hours2')?.value, utility:g('nsv-utility')?.value, where:g('nsv-where')?.value });
+    hours:g('nsv-hours')?.value, hours2:g('nsv-hours2')?.value, hInsp:g('nsv-hinsp')?.value, hFinal:g('nsv-hfinal')?.value, hAdmin:g('nsv-hadmin')?.value, utility:g('nsv-utility')?.value, where:g('nsv-where')?.value });
 }
 function _nsvTrenchCost(o){ return (o.type==='ug' && o.trenchFt>0 && typeof _spkTrenchCost==='function') ? _spkTrenchCost({trenchFt:o.trenchFt,trench:o.trench}) : 0; }
 function _nsvCxLabel(o){
@@ -10987,7 +10996,7 @@ function _nsvBuildLines(o, gid, stamp){
     return ln;
   });
 }
-function _nsvText(o){
+function _nsvText(o, legacy){
   o=_nsvNorm(o);
   const util = o.utility || 'the utility company';
   const c=_nsvCx(o.type,o.cx);
@@ -10998,10 +11007,15 @@ function _nsvText(o){
     : ` Mount the meter base and install ${o.pvcSize.replace('"','-inch')} PVC conduit from the meter base into the ground, as directed by ${util} for an underground service.${o.trenchFt>0?` Includes approximately ${o.trenchFt} feet of ${o.trench==='machine'?'machine':'hand'}-dug trench, backfill and rough grade; a Miss Utility (811) locate is requested before digging.`:''}${cxTxt}`;
   const pan = ` Install a Square D Homeline ${o.amps}-amp main-breaker panel${o.env==='outdoor'?' in a weatherproof (NEMA 3R) outdoor enclosure':''} — the main breaker is the service disconnect — with the service-entrance wiring between the meter and the panel, and a grounding electrode system of two ground rods with bare copper.`;
   const spd = o.living ? ' A whole-home surge protector is installed at the panel.' : '';
-  const seq = ` Work sequence: we install the service equipment; the service inspection is performed; ${util} then schedules and makes the connection`
+  // crm-2026-12-01g (Jon): no circuit count in the customer text — it is usually one and the number is not the point.
+  const seqV1 = ` Work sequence: we install the service equipment; the service inspection is performed; ${util} then schedules and makes the connection`
     + (o.existing ? `; we return to move ${o.circ>0?`the ${o.circ} existing circuit${o.circ>1?'s':''}`:'the existing circuits'} to the new panel and disconnect the old feed from the house, so the building has a single source of power.` : '.');
-  return head+ent+pan+spd+seq+' All work is performed to NEC and local code.';
+  const seq = ` Work sequence: we install the service equipment; the service inspection is performed; ${util} then schedules and makes the connection`
+    + (o.existing ? `; we return to move the existing loads to the new panel and disconnect the old feed from the house, so the building has a single source of power` : '')
+    + (o.hFinal>0 ? '; the final inspection is then performed.' : '.');
+  return head+ent+pan+spd+(legacy?seqV1:seq)+' All work is performed to NEC and local code.';
 }
+function _nsvTextV1(o){ return _nsvText(o,true); }   // wording used by crm-2026-12-01c…f — only to find an old paragraph when a scope is edited
 // Inclusion bullets for a quote whose new service was built with this card.
 function _nsvInclusions(o){
   o=_nsvNorm(o);
@@ -11014,7 +11028,8 @@ function _nsvInclusions(o){
   if(o.type==='ug' && o.trenchFt>0) out.push(`Trenching, backfill and rough grade (approximately ${o.trenchFt} ft), with Miss Utility locate`);
   if(o.living) out.push('Whole-home surge protector');
   out.push(`Service inspection and scheduling of the connection with ${util}`);
-  if(o.existing) out.push(`Return trip after the connection to move ${o.circ>0?o.circ+' existing circuit'+(o.circ>1?'s':''):'existing circuits'} to the new panel and disconnect the old feed from the house`);
+  if(o.existing) out.push('Return trip after the connection to move the existing loads to the new panel and disconnect the old feed from the house');
+  if(o.hFinal>0) out.push('Final inspection');
   return out;
 }
 const _nsvDraft = {};
@@ -11041,6 +11056,8 @@ function nsvLoadsChanged(){
   const ex=g('nsv-existing')?.value!=='no';
   if(!ex && g('nsv-circ')) g('nsv-circ').value=0;
   if(g('nsv-hours2')) g('nsv-hours2').value=_nsvReturnDefault(parseInt(g('nsv-circ')?.value)||0, ex);
+  const hf=g('nsv-hfinal');
+  if(hf){ if(!ex) hf.value=0; else if(!(parseFloat(hf.value)>0)) hf.value=NEWSERVICE_PRICING.hoursFinalInsp; }
   nsvRefresh();
 }
 function nsvRefresh(){
@@ -11059,14 +11076,18 @@ function nsvRefresh(){
     if(o.cx!=='none' && !(o.cxAmt>0)) w.push('⚠ Complexity is selected but the added amount is $0.');
     if(o.type==='ug' && !(o.trenchFt>0)) w.push('No trench is priced — correct only if the utility (or the customer) digs.');
     if(o.existing && !(o.circ>0)) w.push('Existing circuits: 0 entered — the return trip is priced but no breakers are.');
+    if(!(o.hInsp>0)) w.push('⚠ Service inspection trip is at 0 hours — nobody is priced to meet the inspector.');
+    if(o.existing && !(o.hFinal>0)) w.push('⚠ Final inspection trip is at 0 hours.');
+    { const _wq=_nsvOpenQid?getQuote(_nsvOpenQid):null; if(_wq && _wq.specialJurisdiction) w.push('Stafford / Spotsylvania job: the permit is $500 here AND both inspection trips are priced below — set a trip to 0 if the $500 should cover it.'); }
     if(o.type==='ug' && o.trenchFt>0 && o.trench==='machine' && o.trenchFt<50) w.push('Rented trencher is priced at its 50 ft minimum — hand dig may be cheaper at this length.');
     warn.style.display = w.length ? '' : 'none';
     warn.textContent = w.join('  ');
   }
   const mat=_nsvBuildLines(o,'x',0).reduce((s,l)=>s+calcLine(l),0);
-  const hrs=o.hours+o.hours2;
-  const _insp=_inspSupportAmt(_nsvOpenQid?getQuote(_nsvOpenQid):null);
-  if(g('nsv-price')) g('nsv-price').textContent = 'Materials '+fmt$(mat)+' + labor '+hrs+' h ('+fmt$(hrs*160)+')'+(_insp?' + inspection support '+fmt$(_insp):'')+' = '+fmt$(mat+hrs*160+_insp)+' before permit';
+  const hrsCrew=o.hours+o.hours2, hrsSolo=o.hInsp+o.hFinal+o.hAdmin;
+  const labCrew=hrsCrew*P.crewRate, labSolo=hrsSolo*P.soloRate;
+  if(g('nsv-price')) g('nsv-price').textContent = 'Materials '+fmt$(mat)+' + crew '+hrsCrew+' h ('+fmt$(labCrew)+') + one tech '+hrsSolo+' h ('+fmt$(labSolo)+') = '+fmt$(mat+labCrew+labSolo)+' before permit';
+  if(g('nsv-trips')) g('nsv-trips').textContent = 'Trips priced: '+[o.hours>0?'install (crew)':'', o.hInsp>0?'service inspection (1 tech)':'', o.hours2>0?'move circuits (crew)':'', o.hFinal>0?'final inspection (1 tech)':''].filter(Boolean).join(' → ')+(o.hAdmin>0?' — plus '+o.hAdmin+' h up front for utility coordination and permitting.':'.');
   if(g('nsv-size')) g('nsv-size').textContent = `Sized for ${o.amps} A: ${x[0]} aluminum service conductors (${amp75} A at 75 °C — fine while the garage's calculated load is ${amp75} A or less; the 83 % dwelling rule does not apply to a garage), #6 bare copper to two rods. No emergency disconnect or surge protector is priced: NEC 230.85 and 230.67 are written for dwelling units${o.living?' — living space selected, see the warning':''}.`;
   if(g('nsv-preview')) g('nsv-preview').textContent=_nsvText(o);
 }
@@ -11122,10 +11143,16 @@ function openNewServiceForm(qid, prev){
       <div class="fg"><div class="fl">Living space in the building?</div>${sel('nsv-living',[['no','No — garage / shop only'],['yes','Yes — apartment / ADU']],d.living?'yes':'no')}</div>
     </div>
     <div class="frow3">
-      <div class="fg"><div class="fl">Install day — crew hours ($160/hr)</div>${numIn('nsv-hours',d.hours,0.5)}</div>
-      <div class="fg"><div class="fl">Return trip after connection — crew hours</div>${numIn('nsv-hours2',d.hours2,0.5)}</div>
+      <div class="fg"><div class="fl">Trip 1 — install, crew hours ($${P.crewRate}/hr)</div>${numIn('nsv-hours',d.hours,0.5)}</div>
+      <div class="fg"><div class="fl">Trip 2 — service inspection, 1 tech hours ($${P.soloRate}/hr)</div>${numIn('nsv-hinsp',d.hInsp,0.5)}</div>
+      <div class="fg"><div class="fl">Trip 3 — move circuits after connection, crew hours</div>${numIn('nsv-hours2',d.hours2,0.5)}</div>
+    </div>
+    <div class="frow3">
+      <div class="fg"><div class="fl">Trip 4 — final inspection, 1 tech hours</div>${numIn('nsv-hfinal',d.hFinal,0.5)}</div>
+      <div class="fg"><div class="fl">Up front — utility coordination &amp; permitting, 1 tech hours</div>${numIn('nsv-hadmin',d.hAdmin,0.5)}</div>
       <div class="fg"><div class="fl">Utility name (customer wording)</div><input class="fi" id="nsv-utility" value="${esc(d.utility)}" placeholder="e.g. Dominion Energy" oninput="nsvRefresh()"></div>
     </div>
+    <div id="nsv-trips" style="font-size:11.5px;color:var(--text-muted);margin:2px 0 4px;line-height:1.45"></div>
     <div class="fg" style="margin-top:6px"><div class="fl">Where the service goes (customer wording)</div><input class="fi" id="nsv-where" value="${esc(d.where)}" placeholder="e.g. at the detached garage behind the house" oninput="nsvRefresh()"></div>
     <div id="nsv-warn" style="display:none;font-size:12px;color:var(--amber, #b45309);margin:6px 0;line-height:1.45"></div>
     <div id="nsv-size" style="font-size:11.5px;color:var(--text-muted);margin:6px 0 2px;line-height:1.45"></div>
@@ -11133,7 +11160,7 @@ function openNewServiceForm(qid, prev){
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       <button class="btn btn-p" onclick="addNewServiceToQuote('${qid}')">${_nsvEditId?'Update this scope':'Add to quote'}</button>
       <button class="btn btn-g" onclick="closeNewServiceForm()">Cancel</button>
-      <span style="font-size:11px;color:var(--text-muted)">Builds the material lines, two labor lines and the scope text — all editable afterwards. For an EV charger or other circuits fed from the new panel, add them afterwards with “Stack a scope”.</span>
+      <span style="font-size:11px;color:var(--text-muted)">Builds the material lines, one labor line per trip and the scope text — all editable afterwards. For an EV charger or other circuits fed from the new panel, add them afterwards with “Stack a scope”.</span>
     </div>
   </div>`;
   row.insertAdjacentHTML('afterend',html);
@@ -11172,8 +11199,8 @@ function addNewServiceToQuote(qid){
     lines=lines.filter(l=>!(l&&l.nsvGroup===gid));          // drop the generated lines; hand-added ones stay
     hi=lines.findIndex(l=>l&&l.id===gid);
     lines.splice(hi+1,0,..._nsvBuildLines(o,gid,stamp));
-    const oldTxt = old.nsv ? _nsvText(old.nsv) : '';
-    if(oldTxt && scope.includes(oldTxt)) scope=scope.replace(oldTxt,()=>txt);
+    const oldTxt = old.nsv ? ([_nsvText(old.nsv), _nsvTextV1(old.nsv)].find(t=>scope.includes(t)) || '') : '';
+    if(oldTxt) scope=scope.replace(oldTxt,()=>txt);
     else if(!scope.includes(txt)){ scope = scope ? (scope+'\n\n'+txt) : txt; warn=true; }
     msg = warn ? 'New-service lines rebuilt. The old new-service paragraph in Scope of Work had been edited by hand, so the new one was added at the end — delete the old one.' : 'New-service scope updated';
   } else {
@@ -11182,21 +11209,30 @@ function addNewServiceToQuote(qid){
     scope = scope ? (scope+'\n\n'+txt) : txt;
     msg='New-service scope added';
   }
-  // Labor: two lines owned by the card — the install day and the return trip.
+  // Labor: one line per trip, owned by the card (12-01g: four trips + up-front coordination).
   let laborLines=_readLaborRows(_laborLines(q)).map(l=>({...l}));
-  const setLab=(re,desc,hours)=>{
+  const setLab=(re,desc,hours,rate)=>{
     const li=laborLines.findIndex(l=>re.test(l.desc||''));
-    if(li>=0){ if(hours>0) laborLines[li]={...laborLines[li],hours}; else laborLines.splice(li,1); }
+    if(li>=0){ if(hours>0) laborLines[li]={...laborLines[li],desc,hours}; else laborLines.splice(li,1); }
     else if(hours>0){
-      const lab={desc,hours,rate:160};
+      const lab={desc,hours,rate:rate||160};
       // use the first blank row if there is one (12-01e: the inspection-support line may already sit beside it)
       const bi=laborLines.findIndex(l=>!(parseFloat(l.hours)>0) && !(l.desc||'').trim());
       if(bi>=0) laborLines[bi]=lab; else laborLines.push(lab);
     }
   };
-  setLab(/^new service install/i,'New service install — 2-tech crew',o.hours);
-  setLab(/^new service return trip/i,'New service return trip — move existing loads, disconnect the old feed',o.hours2);
-  upsertQuote({...q,lines,scope,laborLines});
+  // crm-2026-12-01g: one line per trip. The card's two inspection trips REPLACE the generic
+  // "Inspection support" line (12-01e) — take that one off if it is still exactly as seeded.
+  { const gi=laborLines.findIndex(_isInspLaborLine);
+    if(gi>=0 && parseFloat(laborLines[gi].hours)===INSP_SUPPORT.hours && parseFloat(laborLines[gi].rate)===INSP_SUPPORT.rate) laborLines.splice(gi,1); }
+  const NP=NEWSERVICE_PRICING;
+  setLab(/^utility coordination and permitting/i,'Utility coordination and permitting — 1 tech',o.hAdmin,NP.soloRate);
+  setLab(/^new service install/i,'New service install — 2-tech crew',o.hours,NP.crewRate);
+  setLab(/^service inspection/i,'Service inspection — 1 tech on site',o.hInsp,NP.soloRate);
+  setLab(/^(new service return trip|move existing loads)/i,'Move existing loads to the new panel, disconnect the old feed — 2-tech crew',o.hours2,NP.crewRate);
+  setLab(/^final inspection/i,'Final inspection — 1 tech on site',o.hFinal,NP.soloRate);
+  if(!laborLines.length) laborLines.push({desc:'',hours:0,rate:160});
+  upsertQuote({...q,lines,scope,laborLines,inspLaborSeeded:true});
   renderDetailedQuoteForm(getQuote(qid));   // redraw FIRST — onDQChange reads the labor rows from the screen
   onDQChange(qid);
   toast(msg, warn?'warning':'success');
@@ -23476,7 +23512,7 @@ function getJobHours(lead) {
   // derivation — it is someone who looked at the job saying how long it takes.
   if (q && q.type === 'detailed' && parseFloat(q.laborHours) > 0) {
     // crm-2026-12-01e: inspection-support hours are a separate trip, not install time.
-    const _ih = (Array.isArray(q.laborLines) ? q.laborLines : []).filter(_isInspLaborLine).reduce((t, l) => t + (parseFloat(l.hours) || 0), 0);
+    const _ih = (Array.isArray(q.laborLines) ? q.laborLines : []).filter(_isOffInstallLaborLine).reduce((t, l) => t + (parseFloat(l.hours) || 0), 0);
     const _h = parseFloat(q.laborHours) - _ih;
     if (_h > 0) return Math.round(_h * 4) / 4;
   }
