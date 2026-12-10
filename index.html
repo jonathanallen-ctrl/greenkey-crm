@@ -15,6 +15,378 @@
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@300;400;500;600&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
 <!-- MSAL loaded dynamically inside initMSAL() -->
 <script>
+/* ══════════════════════════════════════════════════════════════════════════════
+   GK STORE — STORAGE STAGE 2 (crm-2026-12-02a). READ BEFORE TOUCHING ANY STORAGE CODE.
+
+   WHAT: the big CRM stores (BIG below: jobs, quotes, customers, tasks, notifications,
+   calls, materials, van stock, inspectors, unmatched payments, cloud-archive index) no
+   longer live in localStorage (hard cap ~5.2 M characters per site — Jon's browser was at
+   78%). They live IN MEMORY in this tab, backed by an IndexedDB database
+   ("GreenKeyCRM_store", object store "kv", one JSON string per key — the same strings
+   that used to sit in localStorage). Everything else (session, prefs, flags, MSAL
+   tokens, Site View snapshots …) stays in localStorage exactly as before.
+
+   HOW: localStorage.getItem / setItem / removeItem are intercepted HERE for the BIG keys
+   only. Every existing line such as localStorage.getItem('gk_leads') — and every line a
+   future session writes that way, and every console script — therefore reads and writes
+   the new store without being changed. Do NOT "fix" those call sites, and do NOT add a
+   second copy of a BIG key anywhere else.
+     • reads are synchronous (from memory); writes update memory at once and are queued
+       to IndexedDB; GKStore.flush() resolves when IndexedDB has confirmed them
+       (_syncToSP awaits it before every push to SharePoint).
+     • NOTHING may read or write a BIG key before GKStore.ready resolves — init() is
+       gated on it. Before that (and in a paused tab) every BIG read/write THROWS; an
+       early read is also recorded in GKStore.early (tests assert it stays empty).
+     • ONE TAB PER COMPUTER: each tab holds its own in-memory copy, so a second CRM tab
+       would overwrite the first one's work. A Web Lock ("gk-crm-store") lets one tab
+       run; a second tab shows "already open" with a "use it here" button (the first tab
+       saves, pauses, and releases).
+     • ONE-TIME MOVE per computer: localStorage → IndexedDB in one transaction, read back
+       and compared character for character, and only then recorded in gk_store_meta.
+       The old localStorage copies are left in place (frozen) for KEEP_DAYS as a fallback,
+       then removed. A tab closed mid-move simply redoes the move next time.
+     • IF INDEXEDDB IS NOT AVAILABLE: a computer that never moved keeps running on
+       localStorage exactly like the old build (mode "ls"). After the move, a failed open
+       is retried, then the user chooses "try again" or "continue from SharePoint".
+       A failing WRITE falls back to localStorage (mode "ls") or, if that is full, keeps
+       the data in memory (mode "mem"), shows a red bar, and keeps retrying.
+     • field.html owns its own databases (gk_field_store / photo queue) and the file
+       cache uses GreenKeyCRM_files — keep all of them apart from GreenKeyCRM_store.
+     • The SharePoint list format is unchanged, so a computer on an older build keeps
+       syncing normally.
+   Tests: Testing/2026-12-02 storage stage 2 (indexeddb)/ — re-run before changing this.
+   ══════════════════════════════════════════════════════════════════════════════ */
+(function () {
+  'use strict';
+  var BIG = ['gk_leads', 'gk_quotes', 'gk_customers', 'gk_tasks', 'gk_notifications', 'gk_calls', 'gk_materials', 'gk_vanstock', 'gk_inspectors', 'gk_unmatched_payments', 'gk_arch_index'];
+  var DB_NAME = 'GreenKeyCRM_store', OS = 'kv', META = 'gk_store_meta', LOCK = 'gk-crm-store';
+  var KEEP_DAYS = 14, LS_CAP = 5200000, OPEN_TIMEOUT_MS = 8000;
+  var isBig = {}; BIG.forEach(function (k) { isBig[k] = 1; });
+  var LS = null; try { LS = window.localStorage; } catch (_) {}
+  var log = function () { try { console.log.apply(console, ['[GK] store:'].concat([].slice.call(arguments))); } catch (_) {} };
+  var warn = function () { try { console.warn.apply(console, ['[GK] store:'].concat([].slice.call(arguments))); } catch (_) {} };
+
+  if (!LS || typeof Storage === 'undefined') {   // no localStorage at all — nothing to intercept
+    window.GKStore = { ready: Promise.resolve('ls'), mode: function () { return 'ls'; }, flush: function () { return Promise.resolve(true); }, pending: function () { return false; }, early: [], info: function () { return { mode: 'ls' }; }, dropLegacy: function () { return 0; }, BIG: BIG };
+    return;
+  }
+  var P = Storage.prototype, _get = P.getItem, _set = P.setItem, _rem = P.removeItem;
+  var lsGet = function (k) { try { return _get.call(LS, k); } catch (_) { return null; } };
+  var lsSet = function (k, v) { _set.call(LS, k, v); };              // may throw (quota)
+  var lsRem = function (k) { try { _rem.call(LS, k); } catch (_) {} };
+
+  var mode = 'loading';           // loading | idb | ls | mem | paused
+  var mem = new Map();            // BIG key → JSON string (the copy every read uses)
+  var dirty = new Map();          // BIG key → true (put) | false (delete), not yet confirmed by IndexedDB
+  var db = null, writing = false, failCount = 0, flushers = [], retryTmr = null;
+  var early = [], meta = null, releaseLock = null, bc = null, hasLocks = false;
+  var myId = Math.random().toString(36).slice(2) + Date.now().toString(36);
+
+  function getMeta() { if (meta) return meta; try { meta = JSON.parse(lsGet(META) || 'null'); } catch (_) { meta = null; } if (!meta || typeof meta !== 'object') meta = {}; meta.k = meta.k || {}; meta.ls = meta.ls || {}; return meta; }
+  function setMeta() { lsSet(META, JSON.stringify(meta)); }          // may throw (quota)
+  function setMetaSafe() { try { setMeta(); return true; } catch (e) { warn('could not record store state', e); return false; } }
+  function notReady(k) { var e = new Error(mode === 'paused' ? 'This CRM tab is paused (the CRM is open in another tab) — "' + k + '" was not read or saved.' : 'CRM data is not loaded yet — "' + k + '" was not read or saved.'); e.name = 'GKStoreNotReady'; return e; }
+
+  // ── the interception ────────────────────────────────────────────────────────
+  P.getItem = function (k) {
+    if (this === LS && isBig[k = String(k)]) {
+      if (mode === 'ls') return _get.call(LS, k);
+      if (mode === 'idb' || mode === 'mem') return mem.has(k) ? mem.get(k) : null;
+      if (mode === 'loading' && early.length < 25) { early.push(k); warn('"' + k + '" was read before the store was loaded', new Error().stack); }
+      throw notReady(k);
+    }
+    return _get.apply(this, arguments);
+  };
+  P.setItem = function (k, v) {
+    if (this === LS && isBig[k = String(k)]) {
+      v = String(v);
+      if (mode === 'ls') { lsSet(k, v); if (getMeta().at && !meta.ls[k]) { meta.ls[k] = Date.now(); setMetaSafe(); } return; }
+      if (mode === 'idb' || mode === 'mem') { mem.set(k, v); dirty.set(k, true); schedule(); return; }
+      throw notReady(k);
+    }
+    return _set.apply(this, arguments);
+  };
+  P.removeItem = function (k) {
+    if (this === LS && isBig[k = String(k)]) {
+      if (mode === 'ls') { lsRem(k); return; }
+      if (mode === 'idb' || mode === 'mem') { mem.delete(k); dirty.set(k, false); lsRem(k); schedule(); return; }
+      throw notReady(k);
+    }
+    return _rem.apply(this, arguments);
+  };
+
+  // ── IndexedDB plumbing ──────────────────────────────────────────────────────
+  function openDb() {
+    return new Promise(function (res, rej) {
+      var idb = null; try { idb = window.indexedDB; } catch (e) { return rej(e); }
+      if (!idb) return rej(new Error('IndexedDB is not available in this browser'));
+      var done = false, rq;
+      var t = setTimeout(function () { if (!done) { done = true; rej(new Error('IndexedDB did not open within ' + OPEN_TIMEOUT_MS / 1000 + ' s')); } }, OPEN_TIMEOUT_MS);
+      try { rq = idb.open(DB_NAME, 1); } catch (e) { done = true; clearTimeout(t); return rej(e); }
+      rq.onupgradeneeded = function () { try { if (!rq.result.objectStoreNames.contains(OS)) rq.result.createObjectStore(OS); } catch (_) {} };
+      rq.onsuccess = function () { var d = rq.result; if (done) { try { d.close(); } catch (_) {} return; } done = true; clearTimeout(t); d.onversionchange = function () { try { d.close(); } catch (_) {} }; res(d); };
+      rq.onerror = function () { if (done) return; done = true; clearTimeout(t); rej(rq.error || new Error('IndexedDB open failed')); };
+    });
+  }
+  function readAll() {
+    return new Promise(function (res, rej) {
+      var out = new Map(), tx;
+      try { tx = db.transaction(OS, 'readonly'); } catch (e) { return rej(e); }
+      var rq = tx.objectStore(OS).openCursor();
+      rq.onsuccess = function () { var c = rq.result; if (c) { out.set(String(c.key), c.value); c.continue(); } };
+      tx.oncomplete = function () { res(out); };
+      tx.onerror = tx.onabort = function () { rej(tx.error || rq.error || new Error('IndexedDB read failed')); };
+    });
+  }
+  function writeMap(m) {   // key → string (put) | null (delete); resolves only when the transaction has COMMITTED
+    return new Promise(function (res, rej) {
+      var tx;
+      try { tx = db.transaction(OS, 'readwrite', { durability: 'strict' }); } catch (_) { try { tx = db.transaction(OS, 'readwrite'); } catch (e) { return rej(e); } }
+      tx.oncomplete = function () { res(); };
+      tx.onerror = tx.onabort = function () { rej(tx.error || new Error('IndexedDB write did not commit')); };
+      try { var os = tx.objectStore(OS); m.forEach(function (v, k) { if (v == null) os.delete(k); else os.put(v, k); }); }
+      catch (e) { try { tx.abort(); } catch (_) {} rej(e); }
+    });
+  }
+
+  // ── saving ──────────────────────────────────────────────────────────────────
+  function schedule() {
+    if (mode === 'mem') { if (!retryTmr) retryTmr = setTimeout(function () { retryTmr = null; persist(); }, 20000); return; }
+    if (writing || mode !== 'idb') return;
+    writing = true; Promise.resolve().then(persist);        // microtask: several saves in one tick become one transaction
+  }
+  function settle(ok) { var f = flushers; flushers = []; f.forEach(function (r) { try { r(ok); } catch (_) {} }); }
+  function persist() {
+    if (mode !== 'idb' && mode !== 'mem') { writing = false; settle(mode === 'ls'); return; }
+    if (!dirty.size) { writing = false; settle(mode === 'idb'); return; }
+    writing = true;
+    var batch = dirty; dirty = new Map();
+    var m = new Map(); batch.forEach(function (put, k) { m.set(k, put && mem.has(k) ? mem.get(k) : null); });
+    var p = db ? writeMap(m) : Promise.reject(new Error('IndexedDB is closed'));
+    p.then(function () {
+      failCount = 0;
+      if (mode === 'mem') { mode = 'idb'; if (meta && Object.keys(meta.ls).length) { meta.ls = {}; setMetaSafe(); } bar(null); log('IndexedDB is saving again'); }
+      if (!hasLocks && bc) { try { bc.postMessage({ t: 'w', from: myId }); } catch (_) {} }
+      persist();
+    }, function (err) {
+      batch.forEach(function (v, k) { if (!dirty.has(k)) dirty.set(k, v); });
+      BIG.forEach(function (k) { if (!dirty.has(k)) dirty.set(k, mem.has(k)); });   // the database may come back empty after a reopen — write every store again
+      failCount++;
+      warn('save to IndexedDB failed (attempt ' + failCount + ')', err);
+      if (failCount <= 2 && mode === 'idb') {                // reopen once or twice, then give up on IndexedDB for now
+        try { if (db) db.close(); } catch (_) {} db = null;
+        return openDb().then(function (d) { db = d; }, function () {}).then(persist);
+      }
+      degrade(err);
+    });
+  }
+  // IndexedDB will not take the save. Put the data somewhere durable: localStorage if it fits, else memory + red bar.
+  function degrade(err) {
+    if (mode === 'paused') { writing = false; settle(false); return; }
+    var allOk = true;
+    getMeta();
+    BIG.forEach(function (k) {
+      try { if (mem.has(k)) { lsSet(k, mem.get(k)); meta.ls[k] = Date.now(); } else lsRem(k); }
+      catch (e) { allOk = false; }
+    });
+    setMetaSafe();
+    writing = false;
+    if (allOk) {
+      mode = 'ls'; dirty = new Map(); mem = new Map();
+      bar('amber', 'This computer has switched back to the older, smaller CRM storage because the new one stopped saving. Everything is saved. Tell Jon / Claude today.');
+      warn('fell back to localStorage', err); settle(true);
+    } else {
+      mode = 'mem'; BIG.forEach(function (k) { dirty.set(k, mem.has(k)); });
+      bar('red', 'This computer cannot save the CRM data to its own storage right now. Your work still goes to SharePoint while the dot at the top is green. Keep this tab open and tell Jon / Claude now.');
+      warn('IndexedDB and localStorage both refused the save — data is held in memory and retried every 20 s', err); settle(false);
+      if (!retryTmr) retryTmr = setTimeout(function () { retryTmr = null; failCount = 0; (db ? Promise.resolve() : openDb().then(function (d) { db = d; }, function () {})).then(persist); }, 20000);
+    }
+  }
+  function flush() {
+    if (mode === 'ls') return Promise.resolve(true);
+    if (mode !== 'idb') return Promise.resolve(false);
+    if (!writing && !dirty.size) return Promise.resolve(true);
+    return new Promise(function (r) { flushers.push(r); if (!writing) { writing = true; Promise.resolve().then(persist); } });
+  }
+
+  // ── small on-screen pieces (own DOM — the app may not be running) ─────────────
+  function whenBody(fn) { if (document.body) fn(); else document.addEventListener('DOMContentLoaded', fn); }
+  function overlay(id, title, text, btnLabel, onBtn, btn2Label, onBtn2) {
+    whenBody(function () {
+      var old = document.getElementById('gk-store-overlay'); if (old) old.remove();
+      if (!id) return;
+      var el = document.createElement('div'); el.id = 'gk-store-overlay'; el.setAttribute('data-kind', id); el.setAttribute('role', 'alertdialog');
+      el.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(10,14,20,.94);display:flex;align-items:center;justify-content:center;padding:20px;font-family:"DM Sans",system-ui,sans-serif';
+      var card = document.createElement('div'); card.style.cssText = 'max-width:520px;background:#fff;color:#111;border-radius:12px;padding:26px 28px;box-shadow:0 12px 40px rgba(0,0,0,.5);font-size:15px;line-height:1.55';
+      var h = document.createElement('div'); h.style.cssText = 'font-weight:700;font-size:18px;margin-bottom:8px'; h.textContent = title;
+      var b = document.createElement('div'); b.textContent = text;
+      card.appendChild(h); card.appendChild(b);
+      var mk = function (label, fn, primary) { var x = document.createElement('button'); x.type = 'button'; x.textContent = label; x.style.cssText = 'margin:16px 10px 0 0;border-radius:8px;padding:9px 16px;font-weight:600;font-size:14px;cursor:pointer;' + (primary ? 'background:#15803d;color:#fff;border:0' : 'background:#fff;color:#111;border:1px solid #9ca3af'); x.onclick = fn; card.appendChild(x); };
+      if (btnLabel) mk(btnLabel, onBtn, true);
+      if (btn2Label) mk(btn2Label, onBtn2, false);
+      el.appendChild(card); document.body.appendChild(el);
+    });
+  }
+  function bar(kind, text) {
+    whenBody(function () {
+      var old = document.getElementById('gk-store-bar'); if (old) old.remove();
+      if (!kind) return;
+      var el = document.createElement('div'); el.id = 'gk-store-bar'; el.setAttribute('role', 'alert'); el.setAttribute('data-kind', kind);
+      el.style.cssText = 'position:fixed;left:0;right:0;top:0;z-index:2147483000;padding:10px 16px;color:#fff;font:600 13.5px/1.45 "DM Sans",system-ui,sans-serif;text-align:center;background:' + (kind === 'red' ? '#991b1b' : '#92400e');
+      el.textContent = (kind === 'red' ? '⚠ ' : '') + text;
+      if (kind !== 'red') { var x = document.createElement('button'); x.type = 'button'; x.textContent = 'OK'; x.style.cssText = 'margin-left:12px;background:#fff;color:#111;border:0;border-radius:6px;padding:3px 10px;font-weight:600;cursor:pointer'; x.onclick = function () { el.remove(); }; el.appendChild(x); }
+      document.body.appendChild(el);
+    });
+  }
+
+  // ── one tab per computer ────────────────────────────────────────────────────
+  function showWaiting() {
+    overlay('waiting', 'The CRM is already open on this computer',
+      'GreenKey CRM is open in another tab or window. Use that one — or press the button to use the CRM here instead (the other tab saves its work and pauses). This tab also starts by itself when the other one is closed.',
+      'Use the CRM in this tab', function () { try { if (bc) bc.postMessage({ t: 'takeover', from: myId }); } catch (_) {} this.textContent = 'Switching…'; this.disabled = true; });
+  }
+  function acquire() {
+    var locks = null; try { locks = navigator.locks; } catch (_) {}
+    if (!locks || typeof locks.request !== 'function') return Promise.resolve();
+    hasLocks = true;
+    return new Promise(function (res) {
+      var hold = function () { return new Promise(function (r) { releaseLock = r; }); };
+      try {
+        locks.request(LOCK, { ifAvailable: true }, function (lock) {
+          if (lock) { res(); return hold(); }
+          showWaiting();
+          return locks.request(LOCK, function () { overlay(null); res(); return hold(); });
+        }).catch(function (e) { warn('tab lock failed — continuing without it', e); res(); });
+      } catch (e) { warn('tab lock failed — continuing without it', e); res(); }
+    });
+  }
+  // This tab must stop: another tab is taking over (or, without Web Locks, another tab has saved).
+  function pause(why) {
+    if (mode === 'paused') return;
+    mode = 'paused'; mem = new Map(); dirty = new Map(); settle(false);
+    try { var top = setTimeout(function () {}, 0); for (var i = 1; i <= top; i++) { clearTimeout(i); clearInterval(i); } } catch (_) {}
+    try { window.fetch = function () { return Promise.reject(new Error('This CRM tab is paused')); }; } catch (_) {}
+    try { if (db) db.close(); } catch (_) {} db = null;
+    overlay('paused', 'This CRM tab is paused', (why === 'takeover' ? 'The CRM was opened in another tab on this computer, so this one stopped. Its work was saved first.' : 'Another CRM tab on this computer saved changes, so this one stopped to avoid overwriting them.') + ' Close this tab, or press the button to use the CRM here.',
+      'Use the CRM in this tab', function () { location.reload(); });
+    try { if (releaseLock) releaseLock(); } catch (_) {} releaseLock = null;
+    log('tab paused (' + why + ')');
+  }
+  function yieldTab() {
+    if (mode === 'paused') return;
+    if (mode === 'loading') { if (releaseLock) pause('takeover'); return; }   // holding the lock but not started (e.g. on the "did not open" screen): just let go
+    var hook = null; try { hook = Promise.resolve(window.GKStore.onBeforePause && window.GKStore.onBeforePause()); } catch (_) {}
+    var capped = Promise.race([hook || Promise.resolve(), new Promise(function (r) { setTimeout(r, 6000); })]).catch(function () {});
+    capped.then(flush).then(function () { pause('takeover'); }, function () { pause('takeover'); });
+  }
+  try {
+    if (typeof BroadcastChannel === 'function') {
+      bc = new BroadcastChannel(LOCK);
+      bc.onmessage = function (ev) {
+        var d = ev && ev.data; if (!d || d.from === myId) return;
+        if (d.t === 'takeover') yieldTab();
+        else if (d.t === 'w' && !hasLocks && (mode === 'idb' || mode === 'mem')) pause('other-tab-saved');
+      };
+    }
+  } catch (_) { bc = null; }
+  // A tab still on an OLD build writes the big keys straight to localStorage; this build ignores those copies.
+  var oldTabWarned = false;
+  window.addEventListener('storage', function (e) {
+    try {
+      if (oldTabWarned || mode !== 'idb' || !e || e.storageArea !== LS || !isBig[e.key] || e.newValue == null) return;
+      oldTabWarned = true;
+      bar('amber', 'Another CRM tab on this computer is still on the older version. Close that tab (what was saved there still reaches this one through SharePoint).');
+    } catch (_) {}
+  });
+
+  // ── loading, and the one-time move out of localStorage ───────────────────────
+  function onlyBig(map) { var m = new Map(); BIG.forEach(function (k) { if (map.has(k) && typeof map.get(k) === 'string') m.set(k, map.get(k)); }); return m; }
+  function lsChars() { var n = 0; try { for (var i = 0; i < LS.length; i++) { var k = LS.key(i); n += k.length + (lsGet(k) || '').length; } } catch (_) {} return n; }
+  function loadFromIdb() {
+    return openDb().then(function (d) { db = d; return readAll(); }).then(function (map) {
+      getMeta();
+      var adopt = [], mark = [];
+      BIG.forEach(function (k) {
+        var lv = lsGet(k); if (lv == null) return;
+        // The localStorage copy counts when this key was never moved, when a fallback session wrote it since, or when IndexedDB has lost it.
+        if (!meta.k[k] || meta.ls[k] || !map.has(k)) { if (map.get(k) === lv) mark.push(k); else adopt.push(k); }
+      });
+      if (!adopt.length && !mark.length) { mem = onlyBig(map); return; }
+      var puts = new Map(), stamp = new Date().toISOString();
+      adopt.forEach(function (k) { if (map.has(k)) puts.set('prev:' + k, map.get(k)); puts.set(k, lsGet(k)); });   // a replaced IndexedDB value is kept under prev:<key>, never destroyed
+      return (puts.size ? writeMap(puts).then(readAll) : Promise.resolve(map)).then(function (back) {
+        adopt.forEach(function (k) { if (back.get(k) !== lsGet(k)) throw new Error('read-back of "' + k + '" does not match what was written'); });
+        var first = !meta.at;
+        adopt.concat(mark).forEach(function (k) { meta.k[k] = 1; delete meta.ls[k]; });
+        if (first) meta.at = stamp;
+        meta.last = stamp; meta.v = 1;
+        // Record it. If localStorage is too full even for this small note, the verified old copies give way, smallest first.
+        var order = BIG.filter(function (k) { return back.has(k) && lsGet(k) != null; }).sort(function (a, b) { return lsGet(a).length - lsGet(b).length; });
+        for (;;) { try { setMeta(); break; } catch (e) { var k = order.shift(); if (!k) throw e; lsRem(k); } }
+        mem = onlyBig(back);
+        log((first ? 'moved ' : 'took back ') + adopt.length + ' store(s) from localStorage into IndexedDB, read back and verified', adopt.map(function (k) { return k + ' ' + (mem.get(k).length / 1e6).toFixed(2) + 'M'; }).join(' · '));
+      });
+    });
+  }
+  // Remove the frozen localStorage copies once they are KEEP_DAYS old, or sooner if localStorage is getting full.
+  function dropLegacy(force) {
+    try {
+      if (mode !== 'idb' || !getMeta().at || Object.keys(meta.ls).length) return 0;
+      var age = Date.now() - (Date.parse(meta.last || meta.at) || 0);
+      if (!force && age < KEEP_DAYS * 86400000 && lsChars() < LS_CAP * 0.85) return 0;
+      var n = 0; BIG.forEach(function (k) { var v = lsGet(k); if (v != null && mem.has(k)) { n += k.length + v.length; lsRem(k); } });
+      if (n) { meta.dropped = new Date().toISOString(); setMetaSafe(); log('removed the old localStorage copies (' + (n / 1e6).toFixed(2) + ' M chars) — IndexedDB holds the data'); }
+      return n;
+    } catch (e) { warn('dropLegacy failed', e); return 0; }
+  }
+  function start() {
+    var slow = setTimeout(function () { if (mode === 'loading' && !document.getElementById('gk-store-overlay')) overlay('loading', 'Loading the CRM data on this computer…', 'One moment.'); }, 1500);
+    var done = function (m) { clearTimeout(slow); var o = document.getElementById('gk-store-overlay'); if (o && o.getAttribute('data-kind') !== 'paused') o.remove(); mode = m; return m; };
+    return acquire().then(function () {
+      var attempt = function (n) {
+        return loadFromIdb().then(function () { return 'idb'; }, function (err) {
+          try { if (db) db.close(); } catch (_) {} db = null; mem = new Map();
+          if (!getMeta().at) { warn('IndexedDB is not usable on this computer — running on localStorage exactly as before', err); return 'ls'; }
+          if (n < 3) return new Promise(function (r) { setTimeout(r, 500 * n); }).then(function () { return attempt(n + 1); });
+          warn('IndexedDB did not open after 3 tries', err);
+          clearTimeout(slow);
+          return new Promise(function (res) {
+            overlay('failed', 'The CRM data on this computer did not open',
+              'The storage this computer uses for the CRM did not respond (' + String(err && err.message || err).slice(0, 140) + '). Nothing has been changed. Try again first; closing and reopening the browser usually clears it. If it keeps happening, continue from SharePoint and tell Jon / Claude.',
+              'Try again', function () { location.reload(); },
+              'Continue from the SharePoint copy', function () { res('ls'); });
+          });
+        });
+      };
+      return attempt(1);
+    }).then(function (m) {
+      if (mode === 'paused') { clearTimeout(slow); return new Promise(function () {}); }   // this tab gave way to another one while it was still loading — it must never start
+      done(m);
+      if (m === 'idb') {
+        dropLegacy(false);
+        try { if (navigator.storage && navigator.storage.persist && !/firefox/i.test(navigator.userAgent)) navigator.storage.persist().catch(function () {}); } catch (_) {}
+      }
+      log('ready — ' + (m === 'idb' ? 'IndexedDB' : 'localStorage (fallback)') + ', ' + (m === 'idb' ? mem.size : BIG.filter(function (k) { return lsGet(k) != null; }).length) + ' store(s)');
+      return m;
+    });
+  }
+
+  window.addEventListener('beforeunload', function (e) { try { if ((mode === 'idb' && (writing || dirty.size)) || mode === 'mem') { e.preventDefault(); e.returnValue = ''; } } catch (_) {} });
+
+  window.GKStore = {
+    BIG: BIG, early: early, onBeforePause: null,
+    mode: function () { return mode; },
+    pending: function () { return (mode === 'idb' || mode === 'mem') && (writing || dirty.size > 0); },
+    flush: flush, dropLegacy: dropLegacy,
+    info: function () {
+      var keys = {}; BIG.forEach(function (k) { var v = mode === 'ls' ? lsGet(k) : mem.get(k); if (v != null) keys[k] = v.length; });
+      return { mode: mode, chars: Object.keys(keys).reduce(function (s, k) { return s + keys[k]; }, 0), keys: keys, pending: dirty.size, meta: JSON.parse(JSON.stringify(getMeta())), localStorageChars: lsChars(), locks: hasLocks };
+    }
+  };
+  window.GKStore.ready = start();
+})();
+</script>
+<script>
   // Apply saved theme BEFORE any other render — avoids a flash of the wrong
   // theme while the rest of the page loads. Default is dark.
   try {
@@ -1314,7 +1686,7 @@
       <!-- BUILD LABEL — BUMP THE TEXT ON EVERY PUSH (new date, or bump the letter for a same-day push).
            GitHub Pages can lag a push by a few minutes; this chip is how you know the deploy landed.
            If the chip doesn't show the expected build after Ctrl+F5, you're still on the old deploy. -->
-      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-01k</span>
+      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-09a</span>
       <div class="tright">
         <div class="swrap">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l3.5 3.5"/></svg>
@@ -29066,6 +29438,7 @@ async function _syncToSP() {
   }
   _syncing = true;
   try {
+    try { await GKStore.flush(); } catch (_) {}   // crm-2026-12-02a: IndexedDB confirms the save on this computer before anything is pushed
     try { await _archRefreshIndex(); } catch (_) {}   // crm-2026-11-21c: cloud-archive index first
     // Fetch existing item map (Title → itemId) AND current DataValue for the safety check.
     // NOTE: previously used `$select=id,fields/Title` which Graph API now rejects with 400.
@@ -31695,7 +32068,8 @@ function _archUiStatus(stats) {
   const u = gkStorageUsage(); const live = _archLiveRows().length; const local = getLeads();
   const arch = local.filter(l => l && l.stage === 'archived').length; const el = _archEligible().length;
   const exp = localStorage.getItem('gk_arch_export_at');
-  s.innerHTML = `<div><strong>This computer's CRM storage:</strong> ${u.pct}% full (${_archFmtMB(u.chars)})</div>
+  const _idb = (() => { try { return GKStore.mode() === 'idb' ? GKStore.info() : null; } catch (_) { return null; } })();   // 12-02a
+  s.innerHTML = `<div><strong>This computer's CRM storage:</strong> ${_idb ? 'new storage, no fixed limit — CRM data ' + _archFmtMB(_idb.chars) : u.pct + '% full (' + _archFmtMB(u.chars) + ')'}</div>
     <div><strong>Jobs on this computer:</strong> ${local.length} (${arch} archived)</div>
     <div><strong>Jobs in the cloud archive only:</strong> ${live}${stats ? ' (the cloud database confirms ' + stats.archived + ')' : ''}</div>
     <div><strong>Ready to move now:</strong> ${el} archived job(s) untouched for ${ARCH_DAYS}+ days</div>`;
@@ -31717,7 +32091,7 @@ async function _archUiCount() {
     _archUi.step = Math.max(_archUi.step, 1);
     _archUiStatus(stats);
     _archUiOut(c.length
-      ? `✓ Count only — nothing was moved.\n\n${c.length} archived job(s) untouched for ${ARCH_DAYS}+ days can move, with ${c.reduce((n, x) => n + x.quotes.length, 0)} quote(s).\nThat frees about ${_archFmtMB(chars - keep)} on this computer: storage ${u.pct}% → about ${after}%.\n\nNext: click "2 · Move the first ${ARCH_BATCH}".`
+      ? `✓ Count only — nothing was moved.\n\n${c.length} archived job(s) untouched for ${ARCH_DAYS}+ days can move, with ${c.reduce((n, x) => n + x.quotes.length, 0)} quote(s).\nThat frees about ${_archFmtMB(chars - keep)} on this computer${(() => { try { return GKStore.mode() === 'idb'; } catch (_) { return false; } })() ? '' : ': storage ' + u.pct + '% → about ' + after + '%'}.\n\nNext: click "2 · Move the first ${ARCH_BATCH}".`
       : '✓ Nothing to move right now — no archived job has been untouched for ' + ARCH_DAYS + ' days.');
   } catch (e) { _archUiOut('✗ ' + (e && e.message || e) + '\n\nNothing was moved.'); }
   _archUi.busy = false; _archUiStatus();
@@ -31731,7 +32105,7 @@ async function _archUiMove(max) {
     const r = await _archRun({ max: max || n, onProgress: t => _archUiOut(t) });
     _archUi.step = Math.max(_archUi.step, 2); _archUi.last = r;
     const u = gkStorageUsage();
-    let h = `<div><strong>✓ Moved ${r.moved.length} job(s) to the cloud archive.</strong> Each was written, read back and matched before it left this computer. Storage is now ${u.pct}% full.</div>`;
+    let h = `<div><strong>✓ Moved ${r.moved.length} job(s) to the cloud archive.</strong> Each was written, read back and matched before it left this computer.${(() => { try { return GKStore.mode() === 'idb'; } catch (_) { return false; } })() ? '' : ' Storage is now ' + u.pct + '% full.'}</div>`;
     if (r.skipped.length) h += `<div style="margin-top:8px;color:var(--amber,#f59e0b)"><strong>${r.skipped.length} not moved (left exactly as they were):</strong><br>${r.skipped.slice(0, 12).map(s => escHtml(s.id + ' — ' + s.why)).join('<br>')}${r.skipped.length > 12 ? '<br>…' : ''}</div>`;
     if (max && r.moved.length) h += `<div style="margin-top:10px"><strong>Check one:</strong> click a job below — it should open in full, exactly as before (opening it brings it back to this computer).</div><div style="margin-top:6px;max-height:190px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:6px 10px">${r.moved.map(m => `<div><a href="#" onclick="event.preventDefault();document.getElementById('arch-modal').remove();openLeadDetail('${escHtml(m.id)}')" style="color:var(--blue)">${escHtml(m.name || '(no name)')}</a> <span style="font-family:var(--mono);font-size:11px;color:var(--text-muted)">${escHtml(m.id)}</span></div>`).join('')}</div><div style="margin-top:8px">${r.left} more can move. When you are satisfied, reopen this window, click 1, then "3 · Move the rest".</div>`;
     if (!max && !r.left && r.moved.length) { const p = getPrefs(); if (document.getElementById('arch-auto') && document.getElementById('arch-auto').checked !== !!p.archAuto) { p.archAuto = document.getElementById('arch-auto').checked; savePrefs(p); queueSPSync(); } }
@@ -32738,14 +33112,34 @@ async function loadCallThread(key) {
     el.innerHTML = msgs.map(m => {
       const out = m.direction === 'out';
       const t   = m.created_at ? new Date(m.created_at).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) : '';
+      // crm-2026-12-03a (Jon — Chris Dunn, (804) 354-6059): this view drew the
+      // words only, so a picture + video texted from a number with no job were
+      // invisible until a job was created. Same markup as the job thread;
+      // _hydrateSmsMedia below loads each one through the worker's media proxy.
+      let mediaHtml = '';
+      if (m.media_json) {
+        try {
+          const items = JSON.parse(m.media_json);
+          if (Array.isArray(items)) mediaHtml = items.map(it => {
+            const u = (it && it.url) ? String(it.url) : '';
+            if (!u) return '';
+            const st = 'max-width:140px;max-height:150px;border-radius:8px;margin:0 0 3px;display:block;border:1px solid var(--border);cursor:pointer';
+            const _isVid = /^video\//i.test(String((it && it.contentType) || ''));
+            return /twilio\.com/i.test(u)
+              ? `<img data-twmedia="${escHtml(u)}" alt="${_isVid ? '🎬 video loading…' : '📷 loading…'}" style="${st};min-height:38px;background:var(--bg-elevated)">`
+              : `<img src="${escHtml(u)}" alt="📷 picture" style="${st}" onclick="window.open(this.src,'_blank')">`;
+          }).join('');
+        } catch (_) {}
+      }
       return `<div style="display:flex;justify-content:${out?'flex-end':'flex-start'};margin:5px 0">
         <div style="max-width:80%;padding:7px 10px;border-radius:10px;font-size:12.5px;line-height:1.45;
              background:${out?'rgba(46,204,113,.12)':'var(--bg-elevated)'};border:1px solid ${out?'rgba(46,204,113,.3)':'var(--border)'}">
-          <div style="white-space:pre-wrap">${_smsBodyHtml(m.body||'')}</div>
+          ${mediaHtml}${(m.body || !mediaHtml) ? `<div style="white-space:pre-wrap">${_smsBodyHtml(m.body||'')}</div>` : ''}
           <div style="font-size:10.5px;color:var(--text-muted);margin-top:3px">${escHtml(t)}${out&&m.status?' · '+escHtml(m.status):''}</div>
         </div></div>`;
     }).join('');
-    if (_callThreadCache) _callThreadCache[key] = el.innerHTML;
+    if (_callThreadCache) _callThreadCache[key] = el.innerHTML;   // cached BEFORE the pictures load, so a repaint from the cache loads them again
+    try { _hydrateSmsMedia(el); } catch (_) {}
     el.scrollTop = el.scrollHeight;
   } catch (e) {
     el.innerHTML = `<div style="font-size:12.5px;color:var(--red,#dc2626);padding:4px 0">${escHtml(e.message||'Could not load the conversation')}</div>`;
@@ -34005,9 +34399,44 @@ function _pcNoteCardLink(leadId, linkId, base, card){
 // always did). Call BEFORE the payment is appended. In order of certainty:
 //   1. the link itself (lead.cardLinks) — exact;
 //   2. the open payment ask (options email / text store the NO-FEE amount);
-//   3. the charge settles the remaining balance and the excess is no more than
+//   3. (12-09a) nothing is recorded on the job yet and the charge is exactly
+//      the job's own scheduled DEPOSIT + 3% rounded up — the fallback for when
+//      the link record and the ask never reached this computer (Adam Caine);
+//   4. the charge settles the remaining balance and the excess is no more than
 //      a card fee on the job (field pay links and invoice links charge the
 //      card total, so the job is simply paid in full).
+// crm-2026-12-09a (Sherri, Adam Caine GK-2026-6273686: "it took the $8 Stripe
+// fee off of what he owes us. His remaining balance should be $1,055, not
+// $1,047"): rules 1 and 2 read lead.cardLinks / lead.paymentExpected, which
+// are written on the computer that SENT the link. His job had neither when the
+// payment was imported, so the $258 charge was booked whole. The deposit a job
+// asks for is knowable without either: the accepted direct quote's deposit
+// milestone, else the deposit tier for the customer's job total.
+function _pcScheduleDeposits(lead){
+  const out = [];
+  try {
+    const q = (lead && lead.acceptedQuoteId && typeof getQuote === 'function') ? getQuote(lead.acceptedQuoteId) : null;
+    if (q && !(typeof _quoteIsPlatform === 'function' && _quoteIsPlatform(q))) {
+      const m = (calcDepositSchedule(q) || []).find(x => x && x.key === 'deposit');
+      const d = m ? Math.round(Number(m.amount) || 0) : 0;
+      if (d > 0) out.push(d);
+    }
+  } catch (_) {}
+  try {
+    const T = _pcJobTotal(lead);
+    const d = (T != null) ? Math.round(Number(calcDepositAmount(T)) || 0) : 0;
+    if (d > 0 && !out.includes(d)) out.push(d);
+  } catch (_) {}
+  return out;
+}
+// The no-fee deposit a card charge of `gross` stands for, or 0 when the charge
+// is not exactly a scheduled deposit + 3% rounded up.
+function _pcDepositBase(lead, gross){
+  gross = Math.round(Number(gross) || 0);
+  if (!(gross > 0)) return 0;
+  for (const b of _pcScheduleDeposits(lead)) { if (b > 0 && b < gross && Math.ceil(b * 1.03) === gross) return b; }
+  return 0;
+}
 function _pcCardSplit(lead, gross, linkId){
   gross = Math.round(Number(gross) || 0);
   if (!lead || !(gross > 0)) return null;
@@ -34023,6 +34452,7 @@ function _pcCardSplit(lead, gross, linkId){
     const b = Math.round(Number(pe.amount) || 0);
     if (b > 0 && b < gross && Math.ceil(b * 1.03) === gross) return mk(b, 'ask');
   }
+  try { if (_pcPaidTotal(lead) === 0) { const b = _pcDepositBase(lead, gross); if (b) return mk(b, 'deposit'); } } catch (_) {}   // 12-09a
   const T = _pcJobTotal(lead), bal = _pcBalance(lead);
   if (T != null && bal != null && bal > 0 && gross > bal && (gross - bal) <= Math.ceil(T * 0.03) + 5) return mk(bal, 'settles');
   return null;
@@ -34062,8 +34492,18 @@ function _pcHealCardLinkFees(arr){
       if (!base) {
         try { const d = Math.round(Number(_pcQuotedDeposit(lead)) || 0); if (d > 0 && d < g && Math.ceil(d * 1.03) === g) base = d; } catch (_) {}
       }
+      let how = 'heal-11-17a';
+      if (!base) {
+        // 12-09a (Adam Caine): the job's scheduled deposit + 3% — only when this
+        // entry is the first money on the job (a deposit is always the first).
+        try {
+          const _earlier = lead.payments.some(x => x && x !== p && Number(x.amount) > 0
+            && String(x.collectedAt || '') < String(p.collectedAt || ''));
+          if (!_earlier && _pcFieldDeposits(lead) === 0) { const d = _pcDepositBase(lead, g); if (d) { base = d; how = 'heal-12-09a'; } }
+        } catch (_) {}
+      }
       if (!base) continue;
-      p.gross = g; p.fee = g - base; p.amount = base; p.feeHow = 'heal-11-17a';
+      p.gross = g; p.fee = g - base; p.amount = base; p.feeHow = how;
       if (lead.payment && lead.payment.id && lead.payment.id === p.id) {
         lead.payment.gross = p.gross; lead.payment.fee = p.fee; lead.payment.amount = p.amount; lead.payment.feeHow = p.feeHow;
       }
@@ -41577,8 +42017,12 @@ function _gkStorageBanner(u, lvl){
 }
 function gkStorageCheck(){
   try {
-    const u = gkStorageUsage();
-    console.log('[GK] browser storage: ' + (u.chars/1e6).toFixed(2) + ' M chars (' + u.pct + '% of ~5.2 M)', u.top.map(t => t[0] + ' ' + (t[1]/1e6).toFixed(2) + 'M').join(' · '));
+    let u = gkStorageUsage();
+    // crm-2026-12-02a: the big stores are in IndexedDB now (GK STORE). This gauge measures what is LEFT in localStorage —
+    // settings, sign-in, Site View snapshots, and for 14 days the frozen pre-move copies, which give way first.
+    try { if (u.pct >= 85 && GKStore.dropLegacy(true) > 0) u = gkStorageUsage(); } catch (_) {}
+    let _si = null; try { _si = GKStore.info(); } catch (_) {}
+    console.log('[GK] browser storage: ' + (u.chars/1e6).toFixed(2) + ' M chars (' + u.pct + '% of ~5.2 M)', u.top.map(t => t[0] + ' ' + (t[1]/1e6).toFixed(2) + 'M').join(' · '), _si ? '| CRM data store: ' + _si.mode + ' ' + (_si.chars/1e6).toFixed(2) + ' M chars' : '');
     // crm-2026-12-01h (Jon): no notice below 90% — the 75% one came up daily at 78% with nothing to do about it.
     const lvl = u.pct >= GK_LS_WARN_PCT ? 2 : 0;
     if (lvl > _gkStorageWarned) {
@@ -41639,7 +42083,13 @@ async function init() {
   }
 }
 
-init();
+// crm-2026-12-02a — STORAGE STAGE 2: nothing may read or save CRM data until the store is loaded (see GK STORE at the top
+// of this file). init() — and through it every boot repair and the first SharePoint pull — waits for it.
+GKStore.onBeforePause = async () => {   // another tab is taking over: save what this one still holds
+  try { _flushAllAutoSaves(); } catch (_) {}
+  try { await flushSPSync(); } catch (_) {}
+};
+GKStore.ready.then(() => init(), e => { console.error('[GK] the CRM store did not start', e); try { criticalBanner('The CRM data on this computer did not load (' + (e && e.message || e) + '). Reload the page; if this stays, tell Jon / Claude.'); } catch (_) {} });
 </script>
 <script>
 /* ── SNIP (crm-2026-09-30b; first cut 09-30a). Jon: "make it work just like the
