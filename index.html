@@ -1686,7 +1686,7 @@
       <!-- BUILD LABEL — BUMP THE TEXT ON EVERY PUSH (new date, or bump the letter for a same-day push).
            GitHub Pages can lag a push by a few minutes; this chip is how you know the deploy landed.
            If the chip doesn't show the expected build after Ctrl+F5, you're still on the old deploy. -->
-      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-09a</span>
+      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-18a</span>
       <div class="tright">
         <div class="swrap">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l3.5 3.5"/></svg>
@@ -12541,6 +12541,45 @@ function calcDepositSchedule(q) {
   }
   return milestones;
 }
+// ── QMERIT BID ENTRY (crm-2026-12-18a, Jon 2026-12-18) ─────────────────────
+// Qmerit's bid form takes ONE "Labor and Materials Cost" figure and computes
+// its own admin fee TO THE CENT (12%, $199 minimum). The CRM keeps the admin
+// fee in whole dollars, so keying L&M + 5% recovery ($1,679 + $102 = $1,781)
+// made Qmerit show $1,994.72 against a $1,995 quote (John Scherberger). The
+// quote document has to match Qmerit's "Total Installation Services" exactly.
+// This returns the figure to type into Qmerit so that figure + Qmerit's own
+// fee lands on the quoted total: $1,781.25 -> +$213.75 = $1,995.00.
+// ⚠ DISPLAY ONLY. Nothing stored changes (stored must equal sent — see the $5
+// round-up history). Works in integer cents; prefers a figure that comes out
+// right whether Qmerit rounds its fee half-up or cuts it off.
+function _qmeritBidEntry(target){
+  const p = ((typeof getQQPricing === 'function') ? getQQPricing() : null) || {};
+  const bp    = Math.round((Number(p.qmeritPct) || 0.12) * 10000);     // 1200 = 12%
+  const flatC = Math.round((Number(p.qmeritFlat) || 199) * 100);
+  const T = Math.round((Number(target) || 0) * 100);
+  if (!(T > flatC)) return null;
+  const feeUp  = n => Math.max(flatC, Math.floor((n * bp + 5000) / 10000));
+  const feeCut = n => Math.max(flatC, Math.floor((n * bp) / 10000));
+  const n0 = Math.round(T * 10000 / (10000 + bp));
+  const cands = [T - flatC];
+  for (let d = -8; d <= 8; d++) cands.push(n0 + d);
+  let best = null;
+  cands.forEach(n => {
+    if (!(n > 0)) return;
+    const miss = Math.abs(n + feeUp(n) - T);
+    const both = (miss === 0 && n + feeCut(n) === T) ? 0 : 1;
+    const key = [miss, both, Math.abs(n - n0)];
+    if (!best || key[0] < best.key[0] || (key[0] === best.key[0] && (key[1] < best.key[1] || (key[1] === best.key[1] && key[2] < best.key[2])))) best = { n, key };
+  });
+  if (!best) return null;
+  const f = feeUp(best.n);
+  return { lm: best.n / 100, fee: f / 100, total: (best.n + f) / 100, target: T / 100, exact: best.key[0] === 0 };
+}
+function _copyQmeritBid(v){
+  const t = String(v);
+  const ok = () => toast('Copied ' + t + ' — paste into Qmerit "Labor and Materials Cost"', 'success');
+  (navigator.clipboard && navigator.clipboard.writeText) ? navigator.clipboard.writeText(t).then(ok, () => prompt('Copy:', t)) : prompt('Copy:', t);
+}
 function renderTotalsBox(q,totals,isAdmin,isQmerit){
   const rows=[];
   const lmBaked = (totals.laborAndMaterials||0) + (isQmerit ? ((totals.qmeritFee||0) + (totals.qmeritPartnerFee||0)) : 0);
@@ -12558,6 +12597,9 @@ function renderTotalsBox(q,totals,isAdmin,isQmerit){
     if(isAdmin) rows.push(`<div class="tot-row internal" style="padding-left:16px;font-size:11.5px"><span>↳ GreenKey L&amp;M <em style="font-size:10px">(internal)</em></span><span class="tot-num">${fmt$(totals.laborAndMaterials)}</span></div>`);
     if(isAdmin) rows.push(`<div class="tot-row internal" style="padding-left:16px;font-size:11.5px"><span>↳ Qmerit Admin Fee <em style="font-size:10px">(internal)</em></span><span class="tot-num">${fmt$(totals.qmeritFee)}</span></div>`);
     if(isAdmin && (totals.qmeritPartnerFee||0) > 0) rows.push(`<div class="tot-row internal" style="padding-left:16px;font-size:11.5px"><span>↳ Qmerit 5% fee recovery <em style="font-size:10px">(internal)</em></span><span class="tot-num">${fmt$(totals.qmeritPartnerFee)}</span></div>`);
+    // crm-2026-12-18a — the ONE number to key into Qmerit (L&M + 5% recovery, to the cent).
+    const _qb = isAdmin ? _qmeritBidEntry(lmBaked - (totals.veteranDiscount||0) - (totals.manualDiscount||0)) : null;
+    if(_qb) rows.push(`<div class="tot-row internal" style="padding-left:16px;font-size:11.5px;cursor:pointer;flex-wrap:wrap;row-gap:2px" title="Click to copy — paste into Qmerit's Labor and Materials Cost box" onclick="_copyQmeritBid('${_qb.lm.toFixed(2)}')"><span>↳ <strong>Enter in Qmerit</strong> <em style="font-size:10px">(L&amp;M + 5%)</em></span><span class="tot-num"><strong>${fmt$(_qb.lm)}</strong> 📋</span><span style="flex-basis:100%;font-size:10.5px;opacity:.85">${_qb.exact ? `Qmerit adds ${fmt$(_qb.fee)} → ${fmt$(_qb.total)} ✓` : `⚠ Qmerit will show ${fmt$(_qb.total)}, not ${fmt$(_qb.target)}`}</span></div>`);
   } else {
     // Multi-scope quick quotes: itemize each scope so both prices are visible
     // before they sum (Jonathan, 2026-07-11). Lines reconcile to the L&M total.
