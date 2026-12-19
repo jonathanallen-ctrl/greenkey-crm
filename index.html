@@ -1693,7 +1693,7 @@
       <!-- BUILD LABEL — BUMP THE TEXT ON EVERY PUSH (new date, or bump the letter for a same-day push).
            GitHub Pages can lag a push by a few minutes; this chip is how you know the deploy landed.
            If the chip doesn't show the expected build after Ctrl+F5, you're still on the old deploy. -->
-      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-19a</span>
+      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-19c</span>
       <div class="tright">
         <div class="swrap">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l3.5 3.5"/></svg>
@@ -7745,7 +7745,7 @@ function renderQuickQuoteForm(q){
       <div class="qq-row">
         <div>
           <div class="qq-lbl">Round-trip drive time (min)</div>
-          <div class="qq-sub">60 min round trip free · +$43.75 per 15 min over ($175/hr), rounded to nearest · Calculated: <span id="qq-travel-calc" style="color:var(--green);font-weight:600">$${travelAdderFor(qq.travelMinutes)}</span></div>
+          <div class="qq-sub">60 min round trip free · +$43.75 per 15 min over ($175/hr), rounded to nearest · Calculated: <span id="qq-travel-calc" style="color:var(--green);font-weight:600">$${travelAdderFor(qq.travelMinutes)}</span></div>${_travelFailSlot(q)}
         </div>
         <div style="display:flex;align-items:center;gap:6px"><button class="btn btn-g" style="padding:4px 9px;font-size:11px;white-space:nowrap" id="qq-travel-auto" onclick="autoCalcTravel('${q.id}')" title="Auto-calc round-trip drive time from your home base (Settings → Scheduling)">📍 Auto</button><input class="li-inp num" type="number" id="qq-travel-min" value="${qq.travelMinutes||0}" min="0" step="15" oninput="onQQChange('${q.id}')" style="width:90px"></div>
       </div>
@@ -7979,7 +7979,7 @@ function _renderQQ_HVAC(q) {
       <div class="qq-row">
         <div>
           <div class="qq-lbl">Round-trip drive time (min)</div>
-          <div class="qq-sub">60 min round trip free · +$43.75 per 15 min over ($175/hr), rounded to nearest · Calculated: <span id="qq-travel-calc" style="color:var(--green);font-weight:600">$${travelAdderFor(qq.travelMinutes)}</span></div>
+          <div class="qq-sub">60 min round trip free · +$43.75 per 15 min over ($175/hr), rounded to nearest · Calculated: <span id="qq-travel-calc" style="color:var(--green);font-weight:600">$${travelAdderFor(qq.travelMinutes)}</span></div>${_travelFailSlot(q)}
         </div>
         <div style="display:flex;align-items:center;gap:6px"><button class="btn btn-g" style="padding:4px 9px;font-size:11px;white-space:nowrap" id="qq-travel-auto" onclick="autoCalcTravel('${q.id}')" title="Auto-calc round-trip drive time from your home base (Settings → Scheduling)">📍 Auto</button><input class="li-inp num" type="number" id="qq-travel-min" value="${qq.travelMinutes||0}" min="0" step="15" oninput="onQQChange('${q.id}')" style="width:90px"></div>
       </div>
@@ -8138,7 +8138,7 @@ function _renderQQ_CircuitReplacement(q) {
         </div>
       </div>
       <div class="qq-row">
-        <div><div class="qq-lbl">Round-trip drive time (min)</div><div class="qq-sub">60 min round trip free · +$43.75 per 15 min over ($175/hr), rounded to nearest · Calculated: <span id="qq-travel-calc" style="color:var(--green);font-weight:600">$${travelAdderFor(qq.travelMinutes)}</span></div></div>
+        <div><div class="qq-lbl">Round-trip drive time (min)</div><div class="qq-sub">60 min round trip free · +$43.75 per 15 min over ($175/hr), rounded to nearest · Calculated: <span id="qq-travel-calc" style="color:var(--green);font-weight:600">$${travelAdderFor(qq.travelMinutes)}</span></div>${_travelFailSlot(q)}</div>
         <div style="display:flex;align-items:center;gap:6px"><button class="btn btn-g" style="padding:4px 9px;font-size:11px;white-space:nowrap" id="qq-travel-auto" onclick="autoCalcTravel('${q.id}')" title="Auto-calc round-trip drive time from your home base (Settings → Scheduling)">📍 Auto</button><input class="li-inp num" type="number" id="qq-travel-min" value="${qq.travelMinutes||0}" min="0" step="15" oninput="onQQChange('${q.id}')" style="width:90px"></div>
       </div>
     </div>
@@ -8429,7 +8429,7 @@ function _renderQQ_PanelReplacement(q) {
         </div>
       </div>
       <div class="qq-row">
-        <div><div class="qq-lbl">Round-trip drive time (min)</div><div class="qq-sub">60 min round trip free · +$43.75 per 15 min over ($175/hr), rounded to nearest · Calculated: <span id="qq-travel-calc" style="color:var(--green);font-weight:600">$${travelAdderFor(qq.travelMinutes)}</span></div></div>
+        <div><div class="qq-lbl">Round-trip drive time (min)</div><div class="qq-sub">60 min round trip free · +$43.75 per 15 min over ($175/hr), rounded to nearest · Calculated: <span id="qq-travel-calc" style="color:var(--green);font-weight:600">$${travelAdderFor(qq.travelMinutes)}</span></div>${_travelFailSlot(q)}</div>
         <div style="display:flex;align-items:center;gap:6px"><button class="btn btn-g" style="padding:4px 9px;font-size:11px;white-space:nowrap" id="qq-travel-auto" onclick="autoCalcTravel('${q.id}')" title="Auto-calc round-trip drive time from your home base (Settings → Scheduling)">📍 Auto</button><input class="li-inp num" type="number" id="qq-travel-min" value="${qq.travelMinutes||0}" min="0" step="15" oninput="onQQChange('${q.id}')" style="width:90px"></div>
       </div>
     </div>
@@ -8551,7 +8551,7 @@ function _renderQQ_ServiceCall(q) {
       </div>
       <div class="frow2" style="margin-top:10px">
         <div class="fg"><div class="fl">Round-trip travel (min)</div><input class="fi" type="number" id="qq-travel-min" value="${travelMinutes}" min="0" step="5" oninput="onQQChange('${q.id}')">
-          <div style="font-size:10.5px;color:var(--text-muted);margin-top:3px">Beyond 60 min adds <span id="qq-travel-calc">$0</span> ($40 / 15 min)</div></div>
+          <div style="font-size:10.5px;color:var(--text-muted);margin-top:3px">Beyond 60 min adds <span id="qq-travel-calc">$0</span> ($43.75 / 15 min)</div>${_travelFailSlot(q)}</div>
         <div class="fg"><div class="fl">Override L&amp;M Subtotal ($)</div>
           <input class="fi" type="number" id="qq-lm-override" placeholder="auto" value="${q.qq?.lmOverride!=null?q.qq.lmOverride:''}" oninput="onQQChange('${q.id}')">
           <div style="font-size:10.5px;color:var(--text-muted);margin-top:3px">Flat price for the visit — replaces fee + hours + travel (materials still add). Blank = auto.</div></div>
@@ -11835,7 +11835,7 @@ function renderDetailedQuoteForm(q){
       <div class="qq-row">
         <div>
           <div class="qq-lbl">Round-trip drive time (min)</div>
-          <div class="qq-sub">${TRAVEL_FREE_MIN} min round trip free · +$${TRAVEL_BLOCK_FEE} per ${TRAVEL_BLOCK_MIN} min over, rounded to nearest · adds one "Travel" line to Materials (no markup, no 10% buffer) · Calculated: <span id="dq-travel-calc" style="color:var(--green);font-weight:600">$${travelAdderFor(q.dqTravelMin)}</span></div>
+          <div class="qq-sub">${TRAVEL_FREE_MIN} min round trip free · +$${TRAVEL_BLOCK_FEE} per ${TRAVEL_BLOCK_MIN} min over, rounded to nearest · adds one "Travel" line to Materials (no markup, no 10% buffer) · Calculated: <span id="dq-travel-calc" style="color:var(--green);font-weight:600">$${travelAdderFor(q.dqTravelMin)}</span></div>${_travelFailSlot(q)}
         </div>
         <div style="display:flex;align-items:center;gap:6px"><button class="btn btn-g" style="padding:4px 9px;font-size:11px;white-space:nowrap" id="dq-travel-auto" onclick="autoCalcTravelDQ('${q.id}')" title="Auto-calc round-trip drive time from your home base (Settings → Scheduling)">📍 Auto</button><input class="li-inp num" type="number" id="dq-travel-min" value="${parseInt(q.dqTravelMin)||0}" min="0" step="15" onchange="onDQTravelChange('${q.id}')" style="width:90px"></div>
       </div>
@@ -12827,6 +12827,8 @@ async function emailQuote(qid){
   // 15% margin floor gate (admin override allowed, recorded on the quote).
   if(!enforceMarginFloor(q)) return;
   q=getQuote(qid); // re-read in case the override stamped the quote
+  // 12-19c: travel was never calculated on this quote — ask before it goes out.
+  if(q.travelRouteFailed && !confirm('Travel was NOT calculated for this quote — the driving route could not be fetched when it was built.\n\nOpen the quote and press Auto (or type the round-trip minutes) to fix it.\n\nSend the email anyway, with no travel on it?')) return;
   // Defensive guard — the button is hidden for these sources but if it's
   // triggered another way (legacy keybind, stale render, console, etc.)
   // confirm before opening the modal so we don't accidentally bypass the
@@ -16641,7 +16643,7 @@ function _chipEditorHTML(leadId, key){
           const isAcc=accSet.has(q.id)||(_appr&&!accSet.size);
           const notCounted=_appr&&!isAcc;
           const qd=q.createdAt?new Date(q.createdAt).toLocaleDateString('en-US',{month:'short',day:'numeric'}):'';
-          const lbl=`<span style="flex:1;min-width:0;font-size:12.5px"><span style="font-family:var(--mono)">${escHtml(q.id)}</span>${qd?' · '+qd:''}${q.external?` · <span style="color:var(--blue)">${escHtml(q.source||'External')}</span>`:''} — <strong>$${_quoteNet(q).toLocaleString()}</strong> <span style="color:var(--text-muted)">${escHtml(q.status||'draft')}${isAcc?' · accepted':''}</span>${notCounted?' <span style="color:var(--amber,#f59e0b);font-weight:600">· approved but NOT in Job Value</span>':''}</span>`;
+          const lbl=`<span style="flex:1;min-width:0;font-size:12.5px"><span style="font-family:var(--mono)">${escHtml(q.id)}</span>${qd?' · '+qd:''}${q.external?` · <span style="color:var(--blue)">${escHtml(q.source||'External')}</span>`:''} — <strong>$${_quoteNet(q).toLocaleString()}</strong> <span style="color:var(--text-muted)">${escHtml(q.status||'draft')}${isAcc?' · accepted':''}${q.travelRouteFailed?' · <span style="color:var(--red);font-weight:700" title="The driving route could not be fetched when this quote was built. Open the quote and press Auto or type the round-trip minutes.">⚠ travel not calculated</span>':''}</span>${notCounted?' <span style="color:var(--amber,#f59e0b);font-weight:600">· approved but NOT in Job Value</span>':''}</span>`;
           return row(lbl + (isAcc
             ? btn('✓ Accepted — undo',`unacceptJobQuote('${leadId}','${q.id}')`)
             : btnP(notCounted?'＋ Add to Job Value':'Accept this quote',`acceptJobQuote('${leadId}','${q.id}')`)));
@@ -17276,7 +17278,7 @@ function _renderJobRail(lead){
         <div style="font-size:10.5px;color:var(--text-muted)"><span style="font-family:var(--mono)">${escHtml(q.id)}</span>${qDate?' · '+qDate:''}${q.external?' · <span style="color:var(--blue)">(outside)</span>':''}</div>
         <div style="font-size:13px;font-weight:600;color:var(--text-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${qLbl?escHtml(qLbl)+' — ':''}${titleTxt}">$${_quoteNet(q).toLocaleString()}${(()=>{const s=q.source||'';if(!s)return '';const plat=['Qmerit','Electrum','Treehouse','AF1','Tesla','ChargePoint','Blink'].includes(s);return ` <span style="font-size:10px;font-weight:700;letter-spacing:.3px;padding:1px 7px;border-radius:9px;vertical-align:1px;${plat?'background:rgba(142,68,173,.14);color:#a55ecc;border:1px solid rgba(142,68,173,.35)':'background:rgba(46,204,113,.12);color:var(--green);border:1px solid rgba(46,204,113,.3)'}">${escHtml(s)}</span>`;})()}${qLbl?' · '+escHtml(qLbl):''}</div>
         ${(q.source==='Qmerit'&&_quoteJobNet(q)!==_quoteNet(q))?`<div style="font-size:10.5px;color:var(--text-muted)">→ $${_quoteJobNet(q).toLocaleString()} to GreenKey after Qmerit's $${(_quoteNet(q)-_quoteJobNet(q)).toLocaleString()} admin fee</div>`:''}
-        <div style="font-size:10.5px;color:${stColor}">${(q.external&&q.status==='delivered')?'pending approval':escHtml(q.status||'draft')}${isAcc?' · accepted':''}${notCounted?' · <span style="color:var(--amber,#f59e0b);font-weight:600">NOT in Job Value</span>':''}${openHint}</div>
+        <div style="font-size:10.5px;color:${stColor}">${(q.external&&q.status==='delivered')?'pending approval':escHtml(q.status||'draft')}${isAcc?' · accepted':''}${q.travelRouteFailed?' · <span style="color:var(--red);font-weight:700" title="The driving route could not be fetched when this quote was built. Open the quote and press Auto or type the round-trip minutes.">⚠ travel not calculated</span>':''}${notCounted?' · <span style="color:var(--amber,#f59e0b);font-weight:600">NOT in Job Value</span>':''}${openHint}</div>
         ${isInv?`<div style="font-size:10.5px;color:#a55ecc;margin-top:2px" title="Invoice generated from this quote. Use the buttons at right to re-download or re-send it.">🧾 <span style="font-family:var(--mono)">${escHtml(q.invoiceId||'')}</span>${q.invoiceDate?' · '+new Date(q.invoiceDate).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}):''}${q.invoiceEmailedAt?' · ✉ emailed '+new Date(q.invoiceEmailedAt).toLocaleDateString('en-US',{month:'short',day:'numeric'})+(q.invoiceEmailedTo?' to '+escHtml(q.invoiceEmailedTo):''):''}</div>`:''}
       </div>
       ${isInv
@@ -24217,14 +24219,50 @@ async function homeToJobDriveMinOneWay(jobAddress){
   const home = await geocodeOne(homeAddr, '__home__');   // shared geocode-cache key with the scheduler (cleared when the home base changes)
   const to   = jobAddress ? await geocodeOne(jobAddress, 'job:'+jobAddress) : null;
   if(!home || !to) return null;
-  try{
-    const url=`https://api.mapbox.com/directions/v5/mapbox/driving/${home.lon},${home.lat};${to.lon},${to.lat}?access_token=${MAPBOX_TOKEN}&overview=false`;
-    const ctrl=new AbortController(); const tid=setTimeout(()=>ctrl.abort(),8000);
-    let res; try{ res=await fetch(url,{signal:ctrl.signal}); } finally{ clearTimeout(tid); }
-    if(res.ok){ const j=await res.json(); const r=j.routes&&j.routes[0]; if(r&&typeof r.duration==='number') return r.duration/60; }
-  }catch(e){ console.warn('[GK] Directions failed, using estimate:', e); }
-  return driveTimeHrs(home.lat,home.lon,to.lat,to.lon)*60;   // fallback: straight-line estimate
+  // crm-2026-12-19b (Jon: "The straight line route is not a good solution"). This used to fall back to
+  // driveTimeHrs() — straight-line distance x 1.35 at 45 mph — whenever the route request failed, and the
+  // quote was priced on it with no warning (Sherri 12/10, Tappahannock: 225 min / $440 against a real 170–180).
+  // Now: two tries at the real route, then NULL. Every caller already treats null as "no drive time".
+  const url=`https://api.mapbox.com/directions/v5/mapbox/driving/${home.lon},${home.lat};${to.lon},${to.lat}?access_token=${MAPBOX_TOKEN}&overview=false`;
+  for(let attempt=1; attempt<=2; attempt++){
+    try{
+      const ctrl=new AbortController(); const tid=setTimeout(()=>ctrl.abort(),8000);
+      let res; try{ res=await fetch(url,{signal:ctrl.signal}); } finally{ clearTimeout(tid); }
+      if(res.ok){ const j=await res.json(); const r=j.routes&&j.routes[0]; if(r&&typeof r.duration==='number') return r.duration/60; }
+      console.warn('[GK] Directions returned no route (try '+attempt+' of 2), HTTP '+res.status);
+    }catch(e){ console.warn('[GK] Directions failed (try '+attempt+' of 2):', e&&e.message); }
+    if(attempt<2) await new Promise(r=>setTimeout(r,700));
+  }
+  return null;   // no estimate — the travel box stays empty and the caller says so
 }
+const TRAVEL_ROUTE_FAIL_MSG = "Couldn't get the driving route, so travel was NOT filled in. Press 📍 Auto again, or enter the round-trip minutes by hand. If it keeps happening, check the job address.";
+// ── TRAVEL NOT CALCULATED — STAYS ON THE QUOTE UNTIL ADDRESSED (crm-2026-12-19c) ──
+// Jon: "Does the message stay visible? It needs to inside of that job until it is addressed." The pop-up
+// message disappears, so the quote itself now carries q.travelRouteFailed. While it is set: a red notice sits
+// in the quote's Travel row, the job's quote list says "travel not calculated", and Email Quote asks first.
+// It clears when 📍 Auto succeeds or someone types in the round-trip minutes box (0 counts — that is a decision).
+function _travelFailNoteHTML(q){
+  if(!q || !q.travelRouteFailed) return '';
+  return `<div style="margin-top:6px;padding:7px 10px;border:1px solid var(--red);border-radius:6px;background:rgba(231,76,60,.10);color:var(--red);font-size:12px;font-weight:600;line-height:1.45">⚠ Travel was NOT calculated for this quote — the driving route could not be fetched. Press 📍 Auto again, or type the round-trip minutes (type 0 if there is no travel charge).</div>`;
+}
+function _travelFailSlot(q){ return `<div id="travel-fail-note">${_travelFailNoteHTML(q)}</div>`; }
+function _setTravelRouteFailed(qid, on){
+  try{
+    const q=getQuote(qid); if(!q) return;
+    if(!!q.travelRouteFailed !== !!on) upsertQuote({...q, travelRouteFailed: !!on});
+    const el=document.getElementById('travel-fail-note');
+    if(el && (typeof S!=='object' || S.quoteId===qid)) el.innerHTML=_travelFailNoteHTML(getQuote(qid));
+  }catch(e){ console.warn('[GK] travel-fail flag', e); }
+}
+// Typing in either round-trip minutes box counts as addressing it.
+document.addEventListener('input', function(e){
+  const t=e && e.target; if(!t || (t.id!=='qq-travel-min' && t.id!=='dq-travel-min')) return;
+  const qid=(typeof S==='object' && S) ? S.quoteId : null; if(!qid) return;
+  const q=getQuote(qid); if(q && q.travelRouteFailed) _setTravelRouteFailed(qid,false);
+});
+// Quotes whose automatic travel fill just failed — not retried for 2 minutes, so a redraw cannot loop on a dead connection.
+const _travelRouteFailAt = {};
+function _travelRouteFailedRecently(qid){ return !!(_travelRouteFailAt[qid] && (Date.now() - _travelRouteFailAt[qid]) < 120000); }
 // One-way road distance (miles) + drive time (minutes) from the shop (Home Base)
 // to a job address, via Mapbox Directions. Falls back to a straight-line
 // estimate (flagged) if Directions fails. Used by the job Property card so the
@@ -24269,10 +24307,11 @@ async function autoCalcTravel(qid){
   if(btn){ btn.disabled=true; btn.innerHTML='…'; }
   try{
     const oneWay=await homeToJobDriveMinOneWay(jobAddr);
-    if(oneWay==null){ toast('Could not calculate drive time — check the job address.','error'); return; }
+    if(oneWay==null){ if(!(parseInt(document.getElementById('qq-travel-min')?.value)>0)) _setTravelRouteFailed(qid,true); toast(TRAVEL_ROUTE_FAIL_MSG,'error'); return; }
     const roundTrip=Math.round(oneWay*2/5)*5;
     const inp=document.getElementById('qq-travel-min'); if(inp) inp.value=roundTrip;
     onQQChange(qid);
+    _setTravelRouteFailed(qid,false);
     toast('Round trip ≈ '+roundTrip+' min ('+Math.round(oneWay)+' each way)','success');
   } finally{ if(btn){ btn.disabled=false; btn.innerHTML=orig||'📍 Auto'; } }
 }
@@ -24285,7 +24324,7 @@ async function autoCalcTravelAI(){
   if(btn){ btn.disabled=true; btn.innerHTML='…'; }
   try{
     const oneWay=await homeToJobDriveMinOneWay(jobAddr);
-    if(oneWay==null){ toast('Could not calculate drive time.','error'); return; }
+    if(oneWay==null){ toast(TRAVEL_ROUTE_FAIL_MSG,'error'); return; }
     const roundTrip=Math.round(oneWay*2/5)*5;
     const inp=document.getElementById('ai-drive-time'); if(inp) inp.value=roundTrip;
     toast('Round trip ≈ '+roundTrip+' min','success');
@@ -24330,10 +24369,11 @@ async function autoCalcTravelDQ(qid){
   if(btn){ btn.disabled=true; btn.innerHTML='…'; }
   try{
     const oneWay=await homeToJobDriveMinOneWay(jobAddr);
-    if(oneWay==null){ toast('Could not calculate drive time — check the job address.','error'); return; }
+    if(oneWay==null){ if(!(parseInt(document.getElementById('dq-travel-min')?.value)>0)) _setTravelRouteFailed(qid,true); toast(TRAVEL_ROUTE_FAIL_MSG,'error'); return; }
     const roundTrip=Math.round(oneWay*2/5)*5;
     const inp=document.getElementById('dq-travel-min'); if(inp) inp.value=roundTrip;
     onDQTravelChange(qid);
+    _setTravelRouteFailed(qid,false);
     toast('Round trip ≈ '+roundTrip+' min ('+Math.round(oneWay)+' each way) — travel $'+travelAdderFor(roundTrip),'success');
   } finally{ if(btn){ btn.disabled=false; btn.innerHTML=orig||'📍 Auto'; } }
 }
@@ -24344,13 +24384,20 @@ async function autoCalcTravelDQ(qid){
 async function _autoCalcTravelDQIfNeeded(qid){
   const q=getQuote(qid); if(!q || q.type!=='detailed') return;
   if(q._dqTravelAutoTried) return;
+  if(_travelRouteFailedRecently(qid)) return;
   if(q.status && q.status!=='draft') return;
   if(parseInt(q.dqTravelMin)>0 || _dqHasManualTravel(q)) return;
   const jobAddr=_jobAddrForQuote(q);
   if(!jobAddr) return;
   upsertQuote({...q,_dqTravelAutoTried:true});
   const oneWay=await homeToJobDriveMinOneWay(jobAddr);
-  if(oneWay==null) return;
+  if(oneWay==null){   // 12-19b: say so, and let the next open of this quote try again
+    _travelRouteFailAt[qid]=Date.now();
+    const c0=getQuote(qid); if(c0) upsertQuote({...c0,_dqTravelAutoTried:false});
+    _setTravelRouteFailed(qid,true);
+    if(document.getElementById('dq-travel-min') && !(typeof S==='object' && S.quoteId!==qid)) toast(TRAVEL_ROUTE_FAIL_MSG,'warning');
+    return;
+  }
   const roundTrip=Math.round(oneWay*2/5)*5;
   const cur=getQuote(qid);
   if(!cur || (cur.status && cur.status!=='draft') || parseInt(cur.dqTravelMin)>0 || _dqHasManualTravel(cur)) return;
@@ -24363,6 +24410,7 @@ async function _autoCalcTravelDQIfNeeded(qid){
   } else {
     upsertQuote({...cur,dqTravelMin:roundTrip,dqTravelAdder:0});   // local job — record the minutes, no charge, no redraw
   }
+  _setTravelRouteFailed(qid,false);   // 12-19c: a real route came back
 }
 // Auto-fill travel once per quote when the Quick Quote opens — only if the field
 // is empty and we have a job address. Never overwrites a value you've set, and
@@ -24373,16 +24421,24 @@ async function autoCalcTravelIfNeeded(qid){
   const q=getQuote(qid); if(!q) return;
   const qq=q.qq||{};
   if(qq._travelAutoTried) return;                          // already auto-tried for this quote
+  if(_travelRouteFailedRecently(qid)) return;
   if(parseInt(qq.travelMinutes)>0) return;                 // a value already exists — leave it
   const jobAddr=_jobAddrForQuote(q);
   if(!jobAddr) return;                                     // no address yet — manual 📍 Auto still available
   upsertQuote({...q, qq:{...qq, _travelAutoTried:true}});  // stamp first so re-renders don't re-fire
   const oneWay=await homeToJobDriveMinOneWay(jobAddr);
-  if(oneWay==null) return;
+  if(oneWay==null){   // 12-19b: say so, and let the next open of this quote try again
+    _travelRouteFailAt[qid]=Date.now();
+    const c0=getQuote(qid); if(c0) upsertQuote({...c0, qq:{...(c0.qq||{}), _travelAutoTried:false}});
+    _setTravelRouteFailed(qid,true);
+    if(document.getElementById('qq-travel-min')) toast(TRAVEL_ROUTE_FAIL_MSG,'warning');
+    return;
+  }
   const roundTrip=Math.round(oneWay*2/5)*5;
   const cur=getQuote(qid); if(!cur || parseInt(cur.qq?.travelMinutes)>0) return;   // user typed something meanwhile
   const inp=document.getElementById('qq-travel-min'); if(inp) inp.value=roundTrip;
   onQQChange(qid);
+  _setTravelRouteFailed(qid,false);   // 12-19c: a real route came back
   toast('Travel auto-set: round trip ≈ '+roundTrip+' min (edit if needed)','success');
 }
 
