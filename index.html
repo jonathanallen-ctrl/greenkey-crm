@@ -1693,7 +1693,7 @@
       <!-- BUILD LABEL — BUMP THE TEXT ON EVERY PUSH (new date, or bump the letter for a same-day push).
            GitHub Pages can lag a push by a few minutes; this chip is how you know the deploy landed.
            If the chip doesn't show the expected build after Ctrl+F5, you're still on the old deploy. -->
-      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-19c</span>
+      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-19d</span>
       <div class="tright">
         <div class="swrap">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l3.5 3.5"/></svg>
@@ -12605,12 +12605,19 @@ function renderTotalsBox(q,totals,isAdmin,isQmerit){
   if(isQmerit){
     // Show baked-in total as "Total Installation Services" (Qmerit terminology)
     rows.push(`<div class="tot-row"><span>Total Installation Services</span><span class="tot-num">${fmt$(lmBaked)}</span></div>`);
-    if(isAdmin) rows.push(`<div class="tot-row internal" style="padding-left:16px;font-size:11.5px"><span>↳ GreenKey L&amp;M <em style="font-size:10px">(internal)</em></span><span class="tot-num">${fmt$(totals.laborAndMaterials)}</span></div>`);
-    if(isAdmin) rows.push(`<div class="tot-row internal" style="padding-left:16px;font-size:11.5px"><span>↳ Qmerit Admin Fee <em style="font-size:10px">(internal)</em></span><span class="tot-num">${fmt$(totals.qmeritFee)}</span></div>`);
-    if(isAdmin && (totals.qmeritPartnerFee||0) > 0) rows.push(`<div class="tot-row internal" style="padding-left:16px;font-size:11.5px"><span>↳ Qmerit 5% fee recovery <em style="font-size:10px">(internal)</em></span><span class="tot-num">${fmt$(totals.qmeritPartnerFee)}</span></div>`);
-    // crm-2026-12-18a — the ONE number to key into Qmerit (L&M + 5% recovery, to the cent).
+    // crm-2026-12-19d (Jon 12/19) — ONE line: GreenKey L&M + 5% Qmerit fee, already summed, to the cent —
+    // the figure to key into Qmerit's "Labor and Materials Cost" box (see _qmeritBidEntry, 12-18a). Click copies it.
+    // The parts stay visible in the small line under it. Falls back to the separate rows when no entry figure exists.
     const _qb = isAdmin ? _qmeritBidEntry(lmBaked - (totals.veteranDiscount||0) - (totals.manualDiscount||0)) : null;
-    if(_qb) rows.push(`<div class="tot-row internal" style="padding-left:16px;font-size:11.5px;cursor:pointer;flex-wrap:wrap;row-gap:2px" title="Click to copy — paste into Qmerit's Labor and Materials Cost box" onclick="_copyQmeritBid('${_qb.lm.toFixed(2)}')"><span>↳ <strong>Enter in Qmerit</strong> <em style="font-size:10px">(L&amp;M + 5%)</em></span><span class="tot-num"><strong>${fmt$(_qb.lm)}</strong> 📋</span><span style="flex-basis:100%;font-size:10.5px;opacity:.85">${_qb.exact ? `Qmerit adds ${fmt$(_qb.fee)} → ${fmt$(_qb.total)} ✓` : `⚠ Qmerit will show ${fmt$(_qb.total)}, not ${fmt$(_qb.target)}`}</span></div>`);
+    const _qpf = totals.qmeritPartnerFee||0;
+    if(_qb){
+      rows.push(`<div class="tot-row internal" style="padding-left:16px;font-size:11.5px;cursor:pointer;flex-wrap:wrap;row-gap:2px" title="Click to copy — paste into Qmerit's Labor and Materials Cost box" onclick="_copyQmeritBid('${_qb.lm.toFixed(2)}')"><span>↳ <strong>GreenKey L&amp;M${_qpf>0?' + 5% Qmerit fee':''}</strong> <em style="font-size:10px">(enter in Qmerit)</em></span><span class="tot-num"><strong>${fmt$(_qb.lm)}</strong> 📋</span><span style="flex-basis:100%;font-size:10.5px;opacity:.85">${_qpf>0?`${fmt$(totals.laborAndMaterials)} L&amp;M + ${fmt$(_qpf)} fee · `:''}${_qb.exact ? `Qmerit adds ${fmt$(_qb.fee)} → ${fmt$(_qb.total)} ✓` : `⚠ Qmerit will show ${fmt$(_qb.total)}, not ${fmt$(_qb.target)}`}</span></div>`);
+      if(isAdmin) rows.push(`<div class="tot-row internal" style="padding-left:16px;font-size:11.5px"><span>↳ Qmerit Admin Fee <em style="font-size:10px">(internal)</em></span><span class="tot-num">${fmt$(totals.qmeritFee)}</span></div>`);
+    } else {
+      if(isAdmin) rows.push(`<div class="tot-row internal" style="padding-left:16px;font-size:11.5px"><span>↳ GreenKey L&amp;M <em style="font-size:10px">(internal)</em></span><span class="tot-num">${fmt$(totals.laborAndMaterials)}</span></div>`);
+      if(isAdmin) rows.push(`<div class="tot-row internal" style="padding-left:16px;font-size:11.5px"><span>↳ Qmerit Admin Fee <em style="font-size:10px">(internal)</em></span><span class="tot-num">${fmt$(totals.qmeritFee)}</span></div>`);
+      if(isAdmin && (totals.qmeritPartnerFee||0) > 0) rows.push(`<div class="tot-row internal" style="padding-left:16px;font-size:11.5px"><span>↳ Qmerit 5% fee recovery <em style="font-size:10px">(internal)</em></span><span class="tot-num">${fmt$(totals.qmeritPartnerFee)}</span></div>`);
+    }
   } else {
     // Multi-scope quick quotes: itemize each scope so both prices are visible
     // before they sum (Jonathan, 2026-07-11). Lines reconcile to the L&M total.
@@ -17548,6 +17555,22 @@ function openExternalQuote(leadId, quoteId){
   const foot = `<button class="btn btn-g" onclick="closeDrawer()">Cancel</button><button class="btn btn-p" onclick="saveExternalQuote('${leadId}','${quoteId||''}')">${ex?'Save':'Save & set Job Value'}</button>`;
   openDrawer(ex?'Edit outside quote':'Record outside quote', body, foot);
 }
+// crm-2026-12-19d (Jon 12/19) — an outside quote saved as "Pending platform
+// approval" has been submitted, so the job belongs in Awaiting Customer, the
+// same as emailing or texting a CRM quote. ADVANCE-ONLY: never moves a job back.
+function _advanceToAwaitingCustomer(leadId){
+  try{
+    const l=getLead(leadId); if(!l) return false;
+    const qd=STAGES.findIndex(s=>s.id==='quote-delivered');
+    const ci=STAGES.findIndex(s=>s.id===l.stage);
+    if(ci>=0 && qd>=0 && ci<qd){
+      upsertLead({id:leadId, stage:'quote-delivered', stageAt:new Date().toISOString()});
+      try{ if(S.page==='jobs' && !S.jobDetailId && typeof renderPipeline==='function') renderPipeline(); }catch(_){}
+      return true;
+    }
+  }catch(e){ console.warn('[GK] stage-advance after outside quote failed:', e); }
+  return false;
+}
 function saveExternalQuote(leadId, quoteId){
   const lead=getLead(leadId); if(!lead) return;
   const raw=parseFloat(document.getElementById('ext-q-amt')?.value);
@@ -17592,6 +17615,7 @@ function saveExternalQuote(leadId, quoteId){
       const _stillApproved = getQuotes().some(q => q && q.leadId===leadId && q.id!==quoteId
         && (q.status==='approved' || q.status==='contingent-approved'));
       if (!_stillApproved) { try { _setMilestone(leadId,'quoteApproved',false); } catch(_){} }
+      if (_advanceToAwaitingCustomer(leadId)) toast('Job moved to Awaiting Customer','success');
     } else if (!isPending) {
       if (_lead?.acceptedQuoteId===quoteId) setJobValueFromQuote(leadId, _quoteJobNet(getQuote(quoteId)), quoteId);
       else if (!wasApproved) { try{ acceptJobQuote(leadId, quoteId); }catch(_){} }
@@ -17610,7 +17634,9 @@ function saveExternalQuote(leadId, quoteId){
   });
   closeDrawer();
   if (isPending) {
+    const _movedAC = _advanceToAwaitingCustomer(leadId);
     renderJobDetail(leadId);
+    if (_movedAC) toast('Job moved to Awaiting Customer','success');
     toast('Outside quote recorded — pending platform approval. Edit it and mark Approved once the platform signs off.','success');
   } else {
     try{ acceptJobQuote(leadId, qid); }catch(_){ renderJobDetail(leadId); }
