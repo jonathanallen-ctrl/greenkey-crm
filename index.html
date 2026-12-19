@@ -1693,7 +1693,7 @@
       <!-- BUILD LABEL — BUMP THE TEXT ON EVERY PUSH (new date, or bump the letter for a same-day push).
            GitHub Pages can lag a push by a few minutes; this chip is how you know the deploy landed.
            If the chip doesn't show the expected build after Ctrl+F5, you're still on the old deploy. -->
-      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-19d</span>
+      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-19e</span>
       <div class="tright">
         <div class="swrap">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l3.5 3.5"/></svg>
@@ -4739,10 +4739,138 @@ function schedOfferChip(l) {
   return '';
 }
 
+// ── crm-2026-12-19e: INSTALL DATE + PAYMENT pills on the pipeline card ─────────
+// Jon (12/19): "get the installation date added to the pipeline card so we can
+// easily see the ones that should be completed. Same for payment … be able to
+// tell when they've paid." Display only — nothing here writes to a job.
+//
+// INSTALL pill (Installation column and the columns after it):
+//   red   "⚠ Install was Wed 12/16" — the date has passed and the job is still
+//          sitting in Installation (finish it / move it on, or re-date it)
+//   amber "📅 Install TODAY"
+//   blue  "📅 Install Mon 12/28"   — still ahead
+//   grey  "No install date"        — in Installation with nothing booked
+//   later columns: a quiet grey "Installed 11/13" for reference.
+// The date is the job's booked INSTALLATION appointment (latest one, the same
+// one milestones.installScheduled mirrors); a job with no install appointment
+// (service call, charger swap) uses its latest booked work visit instead.
+//
+// PAYMENT pill (every column, silent until there is something to say):
+//   green "💰 Paid"                       — marked Paid, or recorded money covers the job
+//   amber "💰 $250 paid · $1,055 due"    — money in, balance left
+//   red   "Owes $1,305"                   — work done (Punch List or later, or the
+//          tech marked the install complete), nothing recorded
+//   grey  "Not paid"                      — same, but there is no customer total to
+//          show (platform job waiting on closeout, or no accepted quote)
+//
+// ⚠ _kbJobTotal / _kbPayState MIRROR _pcJobTotal / _pcBalance — keep them in
+// step. They exist only because the real ones call getQuote(), which re-reads
+// and re-parses every quote in storage on each call; one board draw would do
+// that a couple of hundred times. Here the quotes are read once per draw and
+// passed in as a Map. The test suite checks the two agree on every job.
+function _kbTodayIso() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+}
+function _kbShortDate(iso, todayIso) {
+  const d = new Date(String(iso).slice(0,10) + 'T12:00:00');
+  if (isNaN(d)) return String(iso || '');
+  const yr = String(iso).slice(0,4) !== String(todayIso || _kbTodayIso()).slice(0,4) ? '/' + String(d.getFullYear()).slice(2) : '';
+  return d.toLocaleDateString('en-US', {weekday:'short'}) + ' ' + (d.getMonth()+1) + '/' + d.getDate() + yr;
+}
+const _KB_WORK_VISIT_TYPES = ['charger-swap','troubleshoot','maintenance','other'];
+const _KB_AFTER_INSTALL_STAGES = ['punch-list','waiting','post-install-docs','final-inspection','invoiced'];
+const _KB_WORK_DONE_STAGES = ['punch-list','post-install-docs','final-inspection','invoiced'];
+function _kbWorkDate(l) {
+  const ap = (typeof getAppts === 'function' ? getAppts(l) : []).filter(a => a && /^\d{4}-\d{2}-\d{2}/.test(String(a.date || '')));
+  const latest = arr => arr.slice().sort((a,b) => String(b.date).localeCompare(String(a.date)))[0];
+  const inst = latest(ap.filter(a => a.type === 'installation' || !a.type));
+  if (inst) return { date: String(inst.date).slice(0,10), label: 'Install', past: 'Installed' };
+  const v = latest(ap.filter(a => _KB_WORK_VISIT_TYPES.includes(a.type)));
+  if (!v) return null;
+  const lbl = v.type === 'other' ? 'Visit' : _apptLabel(v.type);
+  return { date: String(v.date).slice(0,10), label: lbl, past: lbl };
+}
+function _kbPill(txt, bg, fg, title) {
+  return '<span class="chip" style="background:' + bg + ';color:' + fg + ';border:1px solid ' + fg + '55;font-weight:600" title="' + escHtml(title) + '">' + txt + '</span>';
+}
+function kbInstallChip(l, stageId, todayIso) {
+  const inInstall = stageId === 'installation';
+  if (!inInstall && !_KB_AFTER_INSTALL_STAGES.includes(stageId)) return '';
+  const today = todayIso || _kbTodayIso();
+  const w = _kbWorkDate(l);
+  const GREY = ['rgba(150,160,180,.14)', '#9aa5b8'];
+  if (!w) return inInstall ? _kbPill('No install date', GREY[0], GREY[1], 'This job is in Installation but has no install date booked on it.') : '';
+  const d = _kbShortDate(w.date, today);
+  const long = (typeof formatSchedDate === 'function') ? formatSchedDate(w.date) : w.date;
+  if (!inInstall) {
+    return w.date > today
+      ? _kbPill('📅 ' + w.label + ' ' + d, 'rgba(77,163,255,.12)', '#4da3ff', w.label + ' booked for ' + long)
+      : _kbPill(w.past + ' ' + d, GREY[0], GREY[1], w.label + ' date: ' + long);
+  }
+  const ms = l.milestones || {};
+  if (ms.installCompleted && ms.installCompleted.done)
+    return _kbPill(w.past + ' ' + d, GREY[0], GREY[1], w.label + ' date: ' + long + ' — the tech marked it complete.');
+  if (w.date < today)
+    return _kbPill('⚠ ' + w.label + ' was ' + d, 'rgba(231,76,60,.12)', '#e74c3c', w.label + ' date ' + long + ' has passed and the job is still in Installation. If the work is done, move it on; if not, put the new date on the job.');
+  if (w.date === today)
+    return _kbPill('📅 ' + w.label + ' TODAY', 'rgba(255,200,97,.14)', '#ffc861', w.label + ' is booked for today, ' + long);
+  return _kbPill('📅 ' + w.label + ' ' + d, 'rgba(77,163,255,.12)', '#4da3ff', w.label + ' booked for ' + long);
+}
+function _kbQuoteMap(quotes) {
+  const m = new Map();
+  (quotes || []).forEach(q => { if (q && q.id) m.set(q.id, q); });
+  return m;
+}
+function _kbJobTotal(l, qById) {
+  if (l && l.priceOverride && typeof l.priceOverride.amount === 'number' && isFinite(l.priceOverride.amount)) return Math.round(l.priceOverride.amount);
+  let direct = 0, nDirect = 0;
+  getAcceptedQuoteIds(l).forEach(id => {
+    const q = qById.get(id);
+    if (q && !_quoteIsPlatform(q)) { direct += _quoteNet(q); nDirect++; }
+  });
+  if (nDirect) return Math.round(direct);
+  const plat = (typeof PLATFORM_PAY_SOURCES !== 'undefined') && PLATFORM_PAY_SOURCES.includes(l && l.source);
+  if (!plat && l && l.jobValue && typeof l.jobValue.amount === 'number' && isFinite(l.jobValue.amount) && l.jobValue.amount > 0) return Math.round(l.jobValue.amount);
+  return null;
+}
+function _kbPayState(l, qById) {
+  const paid = _pcPaidTotal(l);
+  const total = _kbJobTotal(l, qById);
+  const marked = !!(l && l.invoiced && l.invoiced.done);
+  let bal = null;
+  if (total != null) {
+    bal = Math.max(0, total - paid);
+    if (paid === 0 && marked) bal = 0;
+    else if (bal > 0 && bal < _PC_ROUND_RESIDUAL && paid > 0) bal = 0;
+  }
+  return { paid, total, bal, marked };
+}
+function kbPayChip(l, stageId, qById) {
+  const st = _kbPayState(l, qById);
+  const $ = n => '$' + Math.round(n).toLocaleString('en-US');
+  if (st.paid > 0 && st.bal > 0)
+    return _kbPill('💰 ' + $(st.paid) + ' paid · ' + $(st.bal) + ' due', 'rgba(255,200,97,.14)', '#ffc861', $(st.paid) + ' recorded toward ' + $(st.total) + ' — ' + $(st.bal) + ' still owed.' + (st.marked ? ' (The job is marked Paid, but the recorded payments do not cover the total.)' : ''));
+  if (st.marked || (st.paid > 0 && st.bal === 0))
+    return _kbPill('💰 Paid', 'rgba(46,204,113,.12)', '#2ecc71', st.paid > 0 ? $(st.paid) + ' recorded' + (st.total != null ? ' of ' + $(st.total) : '') + '.' : 'Marked Paid on the job' + (l.invoiced && l.invoiced.auto ? ' (set automatically at closeout)' : '') + ' — no payment entry recorded.');
+  if (st.paid > 0)
+    return _kbPill('💰 ' + $(st.paid) + ' paid', 'rgba(255,200,97,.14)', '#ffc861', $(st.paid) + ' recorded. No job total to compare it with (no accepted quote or Job Value).');
+  const ms = (l && l.milestones) || {};
+  const workDone = _KB_WORK_DONE_STAGES.includes(stageId) || !!(ms.installCompleted && ms.installCompleted.done);
+  if (!workDone) return '';
+  if (st.total != null && st.total > 0)
+    return _kbPill('Owes ' + $(st.total), 'rgba(231,76,60,.12)', '#e74c3c', 'Work is done and no payment is recorded. Customer total ' + $(st.total) + '.');
+  const plat = (typeof PLATFORM_PAY_SOURCES !== 'undefined') && PLATFORM_PAY_SOURCES.includes(l && l.source);
+  return _kbPill('Not paid', 'rgba(150,160,180,.14)', '#9aa5b8', plat
+    ? 'Paid through ' + l.source + ' — this turns to Paid when the Closeout chip is marked on the job.'
+    : 'Not marked Paid, and there is no accepted quote or Job Value to show an amount.');
+}
+
 function renderKanban(leads) {
   const _liveScroll = _pipeRestorePending ? null : _pipeCaptureScroll();
   const custs = getCustomers();
   const _kbQuotes = getQuotes(); // fetched once — chip helpers run per card
+  const _kbQById = _kbQuoteMap(_kbQuotes), _kbToday = _kbTodayIso();   // crm-2026-12-19e
   const wrap = document.getElementById('pipe-kanban');
   if (!wrap) return;
   wrap.className = 'kanban';
@@ -4784,6 +4912,10 @@ function renderKanban(leads) {
       // column up to and including Scheduling; it is silent unless there is a
       // request or a booked date, so early columns stay clean.
       const offerChip = (_kbStageIdx(stage.id) <= _kbStageIdx('scheduled')) ? schedOfferChip(l) : '';
+      // crm-2026-12-19e: install date + payment pills. Guarded — a throw here must
+      // never blank the board.
+      let instChip = '', payChip = '';
+      try { instChip = kbInstallChip(l, stage.id, _kbToday); payChip = kbPayChip(l, stage.id, _kbQById); } catch(_e) { try { console.warn('[pipeline pills]', l.id, _e); } catch(_){} }
       const _niK = STAGES.findIndex(s=>s.id===stage.id)+1; const isLast = !STAGES[_niK] || STAGES[_niK].id==='not-won' || STAGES[_niK].id==='archived';
       return `<div class="kcard" draggable="true" data-lead-id="${l.id}"
         ondragstart="kcardDragStart(event,'${l.id}')"
@@ -4792,7 +4924,7 @@ function renderKanban(leads) {
         <div class="kcard-id">${l.id}</div>
         <div class="kcard-name">${escHtml(name)}</div>
         <div class="kcard-addr">${addr}</div>
-        <div class="kcard-chips">${sourceChip(l.source)}${typeChip(l.jobType)}${kindChips(l)}${flagHtml}${muChip}${panelChip}${offerChip}${techChip}${actChip}${(() => {
+        <div class="kcard-chips">${sourceChip(l.source)}${typeChip(l.jobType)}${kindChips(l)}${flagHtml}${muChip}${panelChip}${offerChip}${instChip}${techChip}${payChip}${actChip}${(() => {
           const _po = (typeof openPunchCount === 'function') ? openPunchCount(l) : 0;
           return _po ? `<span class="chip" style="background:rgba(243,156,18,.14);color:#f39c12;border:1px solid rgba(243,156,18,.35)" title="Open punch items — work GreenKey still owes on this job">🔧 ${_po} open</span>` : '';
         })()}</div>
