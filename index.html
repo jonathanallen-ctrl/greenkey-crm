@@ -1430,6 +1430,13 @@
         <div style="font-size:11px;font-weight:500;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px">Subject</div>
         <input id="em-subject" type="text" style="width:100%;background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--r);padding:8px 10px;font-family:var(--font);font-size:13px;color:var(--text-primary);outline:none" />
       </div>
+      <!-- crm-2026-12-19a (Jon): "they already have the charger" — drops every charger paragraph and renumbers the steps -->
+      <div id="em-hascharger-row" style="display:none;margin-bottom:12px;padding:8px 12px;background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--r);font-size:12px;color:var(--text-primary)">
+        <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer">
+          <input type="checkbox" id="em-hascharger" onchange="_emToggleHasCharger(this.checked)" style="margin:2px 0 0">
+          <span><strong>Customer already has the charger</strong> — leaves out the charger recommendations and the "order your charger" step. <span style="color:var(--text-muted)">Ticking or unticking this re-writes the message, so do it before you edit the text. Remembered for this job.</span></span>
+        </label>
+      </div>
       <div style="margin-bottom:12px">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px">
           <div style="font-size:11px;font-weight:500;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px">Message</div>
@@ -1605,7 +1612,7 @@
       <div class="frow2" style="margin-bottom:14px">
         <div class="fg"><div class="fl">Round-trip drive time (min, optional)</div>
           <div style="display:flex;align-items:center;gap:6px"><input class="fi" type="number" id="ai-drive-time" placeholder="e.g. 90 — first 60 min is free" min="0" step="5" style="flex:1"><button class="btn btn-g" style="padding:5px 10px;font-size:11px;white-space:nowrap" id="ai-drive-auto" onclick="autoCalcTravelAI()" title="Auto-calc round-trip drive time from your home base (Settings → Scheduling)">📍 Auto</button></div>
-          <div style="font-size:10.5px;color:var(--text-muted);margin-top:3px;line-height:1.4">Adds travel labor at $160/hr beyond the first 60 min. Leave blank for local jobs (under 1 hr round trip).</div>
+          <div style="font-size:10.5px;color:var(--text-muted);margin-top:3px;line-height:1.4">Adds travel labor at $175/hr beyond the first 60 min. Leave blank for local jobs (under 1 hr round trip).</div>
         </div>
         <div class="fg"><div class="fl">Routing difficulty (optional)</div>
           <select class="fsel" id="ai-difficulty-tier">
@@ -1686,7 +1693,7 @@
       <!-- BUILD LABEL — BUMP THE TEXT ON EVERY PUSH (new date, or bump the letter for a same-day push).
            GitHub Pages can lag a push by a few minutes; this chip is how you know the deploy landed.
            If the chip doesn't show the expected build after Ctrl+F5, you're still on the old deploy. -->
-      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-18a</span>
+      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-19a</span>
       <div class="tright">
         <div class="swrap">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l3.5 3.5"/></svg>
@@ -2201,8 +2208,8 @@ const JOB_TYPES = [
 // HOUR on site; additional hours bill at the crew's hourly. Out-of-area rides
 // the existing travel-minutes adder, after-hours multiplier = future.
 const SERVICE_CALL_RATES = {
-  solo: { first: 150, addl: 100, label: 'Solo tech — $150 first hour, $100/hr after' },
-  crew: { first: 180, addl: 160, label: 'Two-person crew — $180 first hour, $160/hr after' }
+  solo: { first: 150, addl: 125, label: 'Single tech — $150 first hour, $125/hr after' },
+  crew: { first: 200, addl: 175, label: 'Two-person crew — $200 first hour, $175/hr after' }
 };
 
 // Work-kind / property chips shown on kanban cards + lead rows (2026-07-22).
@@ -2307,7 +2314,9 @@ function getJobType(id){ return JOB_TYPES.find(t => t.id === id) || null; }
 // permit (legacy branch in defaultPermitFee) and gets no labor line.
 // ⚠ The line is found by its DESCRIPTION ("Inspection support…") — the labor rows
 // are re-read from the screen and keep only description / hours / rate.
-const INSP_SUPPORT = { hours: 3, rate: 100, desc: 'Inspection support — 1 tech' };
+const INSP_SUPPORT = { hours: 3, rate: 125, desc: 'Inspection support — 1 tech' };   // crm-2026-12-19a (Jon): one tech is $125/hr → $375 (was 3 h x $100 = $300)
+// A line seeded before 12-19a carries the old $100 rate — still recognised as "exactly as seeded".
+function _inspRateIs(r){ r = parseFloat(r); return r === INSP_SUPPORT.rate || r === 100; }
 const INSP_LABOR_SINCE = '2026-12-02T03:00:00.000Z';   // 10 PM ET 12/1/2026 — quotes created before this were priced the old way
 function _inspSupportApplies(q){
   if (q && Array.isArray(q.lines) && q.lines.some(l => l && l.header && l.nsv)) return false;   // 12-01g: the new-service card prices its own two inspection trips
@@ -2333,9 +2342,9 @@ function _inspSeedLabor(q){
     }
     // No longer applies. Remove the line only if it is still exactly what was seeded.
     if (q.inspLaborSeeded && at >= 0 && INSP_PRESENCE_TYPES.includes(q.jobType) && q.specialJurisdiction
-        && parseFloat(ll[at].hours) === INSP_SUPPORT.hours && parseFloat(ll[at].rate) === INSP_SUPPORT.rate) {
+        && parseFloat(ll[at].hours) === INSP_SUPPORT.hours && _inspRateIs(ll[at].rate)) {
       ll.splice(at, 1);
-      if (!ll.length) ll.push({ desc: '', hours: 0, rate: 160 });
+      if (!ll.length) ll.push({ desc: '', hours: 0, rate: 175 });
       upsertQuote({ ...q, laborLines: ll, inspLaborSeeded: false });
       return getQuote(q.id) || q;
     }
@@ -3625,8 +3634,8 @@ function buildSettingsNav(user) {
 
 const SECS = {
   'Labor Rates':`<div class="stitle">Labor Rates</div><div class="sdesc">Hourly rates used in quoting. Changes apply to new quotes only.</div>
-    <div class="srow"><div><div class="srl">Standard crew (2 technicians)</div><div class="srd">Licensed ($40/hr) + Apprentice ($25/hr) + overhead + 30% profit</div></div><input class="sinput" value="$160"></div>
-    <div class="srow"><div><div class="srl">Solo — Jonathan</div><div class="srd">Single tech rate for solo jobs</div></div><input class="sinput" value="$100"></div>
+    <div class="srow"><div><div class="srl">Standard crew (2 technicians)</div><div class="srd">Licensed ($40/hr) + Apprentice ($25/hr) + overhead + 30% profit</div></div><input class="sinput" value="$175"></div>
+    <div class="srow"><div><div class="srl">Single technician</div><div class="srd">One-tech rate for all work</div></div><input class="sinput" value="$125"></div>
     <div class="srow"><div><div class="srl">Trenching labor rate</div><div class="srd">Elevated rate for difficult trenching work</div></div><input class="sinput" value="$200"></div>
     <div style="margin-top:20px"><button class="btn btn-p" onclick="saveSets()">Save Changes</button></div>`,
 
@@ -6197,7 +6206,7 @@ function getQQPricing(){
     // round trip (2026-06-12 — was 30, which overcharged 30-60 min jobs).
     // 2026-09-12: blocks are 15 min at $40 (still $160/hr) — see travelAdderFor().
     // These two are informational; the live rule is the TRAVEL_* constants there.
-    travelPerBlock:40, travelBlockMin:15, travelFreeMin:60,
+    travelPerBlock:43.75, travelBlockMin:15, travelFreeMin:60,
     veteranDiscountPct:0.10
   };
 }
@@ -7141,7 +7150,7 @@ function startQuoteBuilder(){
     type:qtype, status:'draft', permitFee: _defaultPermit,
     specialJurisdiction:lead.specialJurisdiction||false, jurisdiction:lead.jurisdiction||'',
     qq:{panelLocation:'garage',addlDist:0,routingType:'surface',machineFt:50,mountType:'wall',tandemBreakers:0,difficultyFee:0,travelFee:0,travelFeeType:'baked',extras:[]},
-    lines:[], laborHours:0, laborRate:160, rentals:[],
+    lines:[], laborHours:0, laborRate:175, rentals:[],
     scope:'', inclusions:'', exclusions:'', notes:'', quoteTotal:0,
     paymentBuffer:_defaultBuffer,
     qmeritPartnerOn: lead.source==='Qmerit',   // crm-2026-11-22a — new Qmerit quotes carry the 5% fee recovery
@@ -7255,7 +7264,7 @@ function startRecoverQuote() {
     permitFee: _defaultPermit,
     specialJurisdiction: lead.specialJurisdiction || false, jurisdiction: lead.jurisdiction || '',
     qq: { panelLocation:'garage', addlDist:0, routingType:'surface', machineFt:50, mountType:'wall', tandemBreakers:0, difficultyFee:0, travelFee:0, travelFeeType:'baked', extras:[] },
-    lines: [], laborHours: 0, laborRate: 160, rentals: [],
+    lines: [], laborHours: 0, laborRate: 175, rentals: [],
     scope: '', inclusions: '', exclusions: '', notes: '', quoteTotal: 0,
     paymentBuffer: _defaultBuffer,
     contingentOnUtility: _isUtilityNew,
@@ -7736,7 +7745,7 @@ function renderQuickQuoteForm(q){
       <div class="qq-row">
         <div>
           <div class="qq-lbl">Round-trip drive time (min)</div>
-          <div class="qq-sub">60 min round trip free · +$40 per 15 min over, rounded to nearest · Calculated: <span id="qq-travel-calc" style="color:var(--green);font-weight:600">$${travelAdderFor(qq.travelMinutes)}</span></div>
+          <div class="qq-sub">60 min round trip free · +$43.75 per 15 min over ($175/hr), rounded to nearest · Calculated: <span id="qq-travel-calc" style="color:var(--green);font-weight:600">$${travelAdderFor(qq.travelMinutes)}</span></div>
         </div>
         <div style="display:flex;align-items:center;gap:6px"><button class="btn btn-g" style="padding:4px 9px;font-size:11px;white-space:nowrap" id="qq-travel-auto" onclick="autoCalcTravel('${q.id}')" title="Auto-calc round-trip drive time from your home base (Settings → Scheduling)">📍 Auto</button><input class="li-inp num" type="number" id="qq-travel-min" value="${qq.travelMinutes||0}" min="0" step="15" oninput="onQQChange('${q.id}')" style="width:90px"></div>
       </div>
@@ -7970,7 +7979,7 @@ function _renderQQ_HVAC(q) {
       <div class="qq-row">
         <div>
           <div class="qq-lbl">Round-trip drive time (min)</div>
-          <div class="qq-sub">60 min round trip free · +$40 per 15 min over, rounded to nearest · Calculated: <span id="qq-travel-calc" style="color:var(--green);font-weight:600">$${travelAdderFor(qq.travelMinutes)}</span></div>
+          <div class="qq-sub">60 min round trip free · +$43.75 per 15 min over ($175/hr), rounded to nearest · Calculated: <span id="qq-travel-calc" style="color:var(--green);font-weight:600">$${travelAdderFor(qq.travelMinutes)}</span></div>
         </div>
         <div style="display:flex;align-items:center;gap:6px"><button class="btn btn-g" style="padding:4px 9px;font-size:11px;white-space:nowrap" id="qq-travel-auto" onclick="autoCalcTravel('${q.id}')" title="Auto-calc round-trip drive time from your home base (Settings → Scheduling)">📍 Auto</button><input class="li-inp num" type="number" id="qq-travel-min" value="${qq.travelMinutes||0}" min="0" step="15" oninput="onQQChange('${q.id}')" style="width:90px"></div>
       </div>
@@ -8129,7 +8138,7 @@ function _renderQQ_CircuitReplacement(q) {
         </div>
       </div>
       <div class="qq-row">
-        <div><div class="qq-lbl">Round-trip drive time (min)</div><div class="qq-sub">60 min round trip free · +$40 per 15 min over, rounded to nearest · Calculated: <span id="qq-travel-calc" style="color:var(--green);font-weight:600">$${travelAdderFor(qq.travelMinutes)}</span></div></div>
+        <div><div class="qq-lbl">Round-trip drive time (min)</div><div class="qq-sub">60 min round trip free · +$43.75 per 15 min over ($175/hr), rounded to nearest · Calculated: <span id="qq-travel-calc" style="color:var(--green);font-weight:600">$${travelAdderFor(qq.travelMinutes)}</span></div></div>
         <div style="display:flex;align-items:center;gap:6px"><button class="btn btn-g" style="padding:4px 9px;font-size:11px;white-space:nowrap" id="qq-travel-auto" onclick="autoCalcTravel('${q.id}')" title="Auto-calc round-trip drive time from your home base (Settings → Scheduling)">📍 Auto</button><input class="li-inp num" type="number" id="qq-travel-min" value="${qq.travelMinutes||0}" min="0" step="15" oninput="onQQChange('${q.id}')" style="width:90px"></div>
       </div>
     </div>
@@ -8420,7 +8429,7 @@ function _renderQQ_PanelReplacement(q) {
         </div>
       </div>
       <div class="qq-row">
-        <div><div class="qq-lbl">Round-trip drive time (min)</div><div class="qq-sub">60 min round trip free · +$40 per 15 min over, rounded to nearest · Calculated: <span id="qq-travel-calc" style="color:var(--green);font-weight:600">$${travelAdderFor(qq.travelMinutes)}</span></div></div>
+        <div><div class="qq-lbl">Round-trip drive time (min)</div><div class="qq-sub">60 min round trip free · +$43.75 per 15 min over ($175/hr), rounded to nearest · Calculated: <span id="qq-travel-calc" style="color:var(--green);font-weight:600">$${travelAdderFor(qq.travelMinutes)}</span></div></div>
         <div style="display:flex;align-items:center;gap:6px"><button class="btn btn-g" style="padding:4px 9px;font-size:11px;white-space:nowrap" id="qq-travel-auto" onclick="autoCalcTravel('${q.id}')" title="Auto-calc round-trip drive time from your home base (Settings → Scheduling)">📍 Auto</button><input class="li-inp num" type="number" id="qq-travel-min" value="${qq.travelMinutes||0}" min="0" step="15" oninput="onQQChange('${q.id}')" style="width:90px"></div>
       </div>
     </div>
@@ -11064,7 +11073,7 @@ function spkRefresh(){
     warn.textContent = w.join('  ');
   }
   const mat=_spkBuildLines(o,'x',0).reduce((s,l)=>s+calcLine(l),0);
-  if(g('spk-price')) g('spk-price').textContent = 'Materials'+(tc>0?' + trench':'')+' '+fmt$(mat)+' + labor '+o.hours+' h ('+fmt$(o.hours*160)+')';
+  if(g('spk-price')) g('spk-price').textContent = 'Materials'+(tc>0?' + trench':'')+' '+fmt$(mat)+' + labor '+o.hours+' h ('+fmt$(o.hours*175)+')';
   if(g('spk-size')){
     const bits=[];
     if(hasSer)  bits.push(z.ser+' '+(o.ser==='cu'?'copper':'aluminum')+' SER');
@@ -11107,7 +11116,7 @@ function openSubpanelForm(qid, prev){
     <div class="frow3" style="margin-top:6px">
       <div class="fg"><div class="fl">Trench length (ft) — 0 if none</div>${numIn('spk-tft',d.trenchFt,5)}</div>
       <div class="fg"><div class="fl">Trench method</div>${sel('spk-tm',[['hand','Hand dig'],['machine','Rented trencher']],d.trench)}</div>
-      <div class="fg"><div class="fl">Labor — crew hours ($160/hr)</div>${numIn('spk-hours',d.hours,0.5)}</div>
+      <div class="fg"><div class="fl">Labor — crew hours ($175/hr)</div>${numIn('spk-hours',d.hours,0.5)}</div>
     </div>
     <div class="fg" style="margin-top:6px"><div class="fl">Sub-panel location (customer wording)</div><input class="fi" id="spk-where" value="${esc(d.where)}" placeholder="e.g. in the detached shed  /  beside the main panel in the garage" oninput="spkRefresh()"></div>
     <div id="spk-warn" style="display:none;font-size:12px;color:var(--amber, #b45309);margin:6px 0;line-height:1.45"></div>
@@ -11203,7 +11212,7 @@ function addSubpanelToQuote(qid){
   const li=laborLines.findIndex(l=>/^sub-?panel install/i.test(l.desc||''));
   if(li>=0) laborLines[li]={...laborLines[li],hours:o.hours};
   else if(o.hours>0){
-    const lab={desc:'Sub-panel install — 2-tech crew',hours:o.hours,rate:160};
+    const lab={desc:'Sub-panel install — 2-tech crew',hours:o.hours,rate:175};
     if(laborLines.length===1 && !(parseFloat(laborLines[0].hours)>0) && !(laborLines[0].desc||'').trim()) laborLines[0]=lab; else laborLines.push(lab);
   }
   upsertQuote({...q,lines,scope,laborLines});
@@ -11266,7 +11275,7 @@ const NEWSERVICE_PRICING = {
   //   3 move the circuits after the utility connects (crew, 2 h)  4 final inspection (1 tech, 2 h)
   // plus one-person time up front for utility coordination and permitting.
   hoursInstall:{oh:6, ug:6}, hoursReturnBase:2, hoursReturnPerCircuit:0.25, returnFreeCircuits:2,
-  hoursSvcInsp:2, hoursFinalInsp:2, hoursAdmin:2, crewRate:160, soloRate:100,
+  hoursSvcInsp:2, hoursFinalInsp:2, hoursAdmin:2, crewRate:175, soloRate:125,
   // Complexity presets — the dollar amount fills the box and can be typed over.
   cx:{
     oh:[ ['none','None — standard mast',0,''],
@@ -11587,7 +11596,7 @@ function addNewServiceToQuote(qid){
     const li=laborLines.findIndex(l=>re.test(l.desc||''));
     if(li>=0){ if(hours>0) laborLines[li]={...laborLines[li],desc,hours}; else laborLines.splice(li,1); }
     else if(hours>0){
-      const lab={desc,hours,rate:rate||160};
+      const lab={desc,hours,rate:rate||175};
       // use the first blank row if there is one (12-01e: the inspection-support line may already sit beside it)
       const bi=laborLines.findIndex(l=>!(parseFloat(l.hours)>0) && !(l.desc||'').trim());
       if(bi>=0) laborLines[bi]=lab; else laborLines.push(lab);
@@ -11596,14 +11605,14 @@ function addNewServiceToQuote(qid){
   // crm-2026-12-01g: one line per trip. The card's two inspection trips REPLACE the generic
   // "Inspection support" line (12-01e) — take that one off if it is still exactly as seeded.
   { const gi=laborLines.findIndex(_isInspLaborLine);
-    if(gi>=0 && parseFloat(laborLines[gi].hours)===INSP_SUPPORT.hours && parseFloat(laborLines[gi].rate)===INSP_SUPPORT.rate) laborLines.splice(gi,1); }
+    if(gi>=0 && parseFloat(laborLines[gi].hours)===INSP_SUPPORT.hours && _inspRateIs(laborLines[gi].rate)) laborLines.splice(gi,1); }
   const NP=NEWSERVICE_PRICING;
   setLab(/^utility coordination and permitting/i,'Utility coordination and permitting — 1 tech',o.hAdmin,NP.soloRate);
   setLab(/^new service install/i,'New service install — 2-tech crew',o.hours,NP.crewRate);
   setLab(/^service inspection/i,'Service inspection — 1 tech on site',o.hInsp,NP.soloRate);
   setLab(/^(new service return trip|move existing loads)/i,'Move existing loads to the new panel, disconnect the old feed — 2-tech crew',o.hours2,NP.crewRate);
   setLab(/^final inspection/i,'Final inspection — 1 tech on site',o.hFinal,NP.soloRate);
-  if(!laborLines.length) laborLines.push({desc:'',hours:0,rate:160});
+  if(!laborLines.length) laborLines.push({desc:'',hours:0,rate:175});
   upsertQuote({...q,lines,scope,laborLines,inspLaborSeeded:true});
   renderDetailedQuoteForm(getQuote(qid));   // redraw FIRST — onDQChange reads the labor rows from the screen
   onDQChange(qid);
@@ -12086,6 +12095,8 @@ window.addEventListener('resize', () => { if (_matAcInput) matAcOpen(_matAcInput
 // kept in sync on every recompute: laborHours = Σ hours (drives scheduling
 // duration + cost heuristics), laborRate = first line's rate, laborTotal =
 // Σ hours×rate (all pricing math downstream is unchanged).
+// crm-2026-12-19a: the AI estimator (worker) may still answer with the old $160 / $100 rates until it is redeployed.
+function _aiRate(v){ const n = parseFloat(v); if (!isFinite(n) || n <= 0) return 175; if (n === 160) return 175; if (n === 100) return 125; return n; }
 function _laborLines(q){
   if (Array.isArray(q.laborLines) && q.laborLines.length) return q.laborLines;
   return [{desc:'', hours:(parseFloat(q.laborHours)||0), rate:(parseFloat(q.laborRate)||160)}];
@@ -12094,15 +12105,15 @@ function _laborRowsHTML(q){
   const lns=_laborLines(q);
   return lns.map((ln,i)=>{
     const r=parseFloat(ln.rate)||160;
-    const isStd=[160,100,200].includes(r);
+    const isStd=[175,125,200].includes(r);   // crm-2026-12-19a: $175 crew / $125 one tech. A saved line at $160 or $100 keeps its rate and shows as "Previous rate".
     return `<div class="dq-labrow" data-i="${i}" style="display:grid;grid-template-columns:1.5fr .55fr 1fr 30px;gap:8px;align-items:end;margin-bottom:6px">
     <div class="fg"><div class="fl">${i===0?'Description':''}</div><input class="fi dq-lab-desc" placeholder="${i===0?'e.g. Install — 2-tech crew':'e.g. Utility coordination & inspections'}" value="${escHtml(ln.desc||'')}" oninput="onDQChange('${q.id}')"></div>
     <div class="fg"><div class="fl">${i===0?'Hours':''}</div><input class="fi dq-lab-hours" type="number" min="0" step="0.5" value="${ln.hours||0}" oninput="onDQChange('${q.id}')"></div>
     <div class="fg"><div class="fl">${i===0?'Rate':''}</div><select class="fsel dq-lab-rate" onchange="onDQChange('${q.id}')">
-      <option value="160"${r==160?' selected':''}>Standard crew — $160/hr</option>
-      <option value="100"${r==100?' selected':''}>Solo (Jonathan) — $100/hr</option>
+      <option value="175"${r==175?' selected':''}>Two-tech crew — $175/hr</option>
+      <option value="125"${r==125?' selected':''}>Single tech — $125/hr</option>
       <option value="200"${r==200?' selected':''}>Trenching — $200/hr</option>
-      ${isStd?'':`<option value="${r}" selected>Custom — $${r}/hr</option>`}
+      ${isStd?'':`<option value="${r}" selected>${(r==160||r==100)?'Previous rate':'Custom'} — $${r}/hr</option>`}
     </select></div>
     <button class="btn btn-g" style="padding:5px 8px;font-size:12px;color:var(--red);align-self:end;${lns.length<2?'visibility:hidden':''}" onclick="delLaborLine('${q.id}',${i})" title="Remove this labor line">×</button>
   </div>`;}).join('');
@@ -12118,7 +12129,7 @@ function _readLaborRows(fallback){
 }
 function addLaborLine(qid){
   const q=getQuote(qid); if(!q) return;
-  const laborLines=[..._readLaborRows(_laborLines(q)),{desc:'',hours:0,rate:160}];
+  const laborLines=[..._readLaborRows(_laborLines(q)),{desc:'',hours:0,rate:175}];
   upsertQuote({...q,laborLines});
   renderDetailedQuoteForm(getQuote(qid));
   onDQChange(qid);
@@ -12126,7 +12137,7 @@ function addLaborLine(qid){
 function delLaborLine(qid,idx){
   const q=getQuote(qid); if(!q) return;
   const laborLines=_readLaborRows(_laborLines(q)).filter((_,i)=>i!==idx);
-  if(!laborLines.length) laborLines.push({desc:'',hours:0,rate:160});
+  if(!laborLines.length) laborLines.push({desc:'',hours:0,rate:175});
   upsertQuote({...q,laborLines});
   renderDetailedQuoteForm(getQuote(qid));
   onDQChange(qid);
@@ -12365,13 +12376,13 @@ function calcQuoteCostBasis(q){
   if(!q || q.type==='quick') return null;
   if(!(q.lines||[]).length && !(parseFloat(q.laborHours)||0)) return null;
   let cost=0;
-  for(const ln of (q.lines||[])) cost += (parseFloat(ln.qty)||0)*(parseFloat(ln.unitCost)||0)*((ln&&ln.travelAuto)?(65/160):1);   // 11-10a: auto travel line is crew drive time ($65/hr cost against the $160/hr charge)
+  for(const ln of (q.lines||[])) cost += (parseFloat(ln.qty)||0)*(parseFloat(ln.unitCost)||0)*((ln&&ln.travelAuto)?(65/175):1);   // 11-10a: auto travel line is crew drive time ($65/hr cost against the $175/hr charge, 12-19a)
   // Materials allowance: conservative — assume it gets fully spent at cost.
   cost += (q.matAllowance||0);
   // Internal labor cost: crew ≈ $65/hr (licensed $40 + apprentice $25) when
   // billing the $160 crew rate; ≈ $40/hr when billing the $100 solo rate.
   const rate=parseFloat(q.laborRate)||160;
-  cost += (parseFloat(q.laborHours)||0) * (rate<=100 ? 40 : 65);
+  cost += (parseFloat(q.laborHours)||0) * (rate<=130 ? 40 : 65);   // 12-19a: one tech is $125 (was $100); crew $175 (was $160)
   // Rentals pass through at cost (also included in revenue — cancels out).
   for(const r of (q.rentals||[])) cost += (parseFloat(r.cost)||0);
   return cost;
@@ -12891,6 +12902,7 @@ async function emailQuote(qid){
   const isPlatform = PLATFORM_SOURCES.includes(q.source);
 
   let subject, body;
+  let _platformTplKey = null, _platformCtx = null;
   if (isPlatform) {
     // Platform courtesy emails — editable in Settings → Email Templates.
     const tplKey = q.source === 'Qmerit' ? 'platformQmerit'
@@ -12898,9 +12910,10 @@ async function emailQuote(qid){
                  : 'platformTreehouse';
     const pctx = {
       firstName: custFirst, projectPhrase, quoteId: q.id, address: addr,
-      chargerArrivedSuffix: isEVProject ? _emailTplText('chargerArrivedSuffix', {}) : '',
+      chargerArrivedSuffix: (isEVProject && !_leadHasCharger(q.leadId)) ? _emailTplText('chargerArrivedSuffix', {}) : '',
       signoff: _emailSignoffText()
     };
+    _platformTplKey = tplKey; _platformCtx = pctx;   // 12-19a: kept so the has-charger box can rebuild this email
     subject = _emailTplSubject(tplKey, pctx);
     body    = _emailTplText(tplKey, pctx);
   } else {
@@ -12920,9 +12933,20 @@ async function emailQuote(qid){
     // 30d: what the combined multi-quote email needs to rebuild the body
     isPlatform,
     baseCtx: { lead, cust, addr, custFirst, chargerRecs },
+    // 12-19a: what the "customer already has the charger" box needs to rebuild the email
+    projectPhrase, totalText: total, isEVProject, platformTplKey: _platformTplKey, platformCtx: _platformCtx,
     origSubject: subject,
     origBody: body
   };
+  // 12-19a: the box shows wherever charger wording can appear — an EV charger quote on this job
+  // (direct email, also as part of a combined email) or a platform email for an EV project.
+  try{
+    const _hcRow = document.getElementById('em-hascharger-row'), _hcBox = document.getElementById('em-hascharger');
+    const _hcShow = isPlatform ? isEVProject
+      : (!_quoteIsCommercial(q, cust) && getQuotes().some(x => x.leadId === q.leadId && x.jobType === 'ev-residential'));
+    if (_hcRow) _hcRow.style.display = _hcShow ? '' : 'none';
+    if (_hcBox) _hcBox.checked = _leadHasCharger(q.leadId);
+  }catch(_){}
 
   // Populate modal fields
   document.getElementById('em-to').value       = toEmail;
@@ -13674,6 +13698,7 @@ function openCustomEmailModal(leadId){
     hasGraph: !!_gToken,
     isCustomEmail: true
   };
+  { const _hcRow = document.getElementById('em-hascharger-row'); if (_hcRow) _hcRow.style.display = 'none'; }   // 12-19a
 
   document.getElementById('em-to').value      = toEmail;
   document.getElementById('em-subject').value = subject;
@@ -15165,14 +15190,50 @@ function resetEmailTemplate(k) {
 // (All builders below now render from the editable EMAIL_TEMPLATES_DEFAULT
 // entries — Settings → Email Templates. Stock output is byte-identical to
 // the previous hard-coded strings.)
+// ── "CUSTOMER ALREADY HAS THE CHARGER" (crm-2026-12-19a, Jon 12/19) ──
+// Jon: "have the ability to select 'they already have the charger' and have all charger related
+// text go away. Right now I'm having to delete it all and change the numbering sequence on next steps."
+// The answer is kept on the JOB (lead.customerHasCharger) so every later email for it reads the same.
+function _leadHasCharger(leadId){ try{ const l = leadId ? getLead(leadId) : null; return !!(l && l.customerHasCharger); }catch(e){ return false; } }
+// Builds the first-quote subject + body for the open email window (same code path emailQuote uses).
+function _emBuildPrimary(pe){
+  const q = getQuote(pe.qid); if (!q) return null;
+  if (pe.isPlatform) {
+    const pctx = { ...(pe.platformCtx || {}),
+      chargerArrivedSuffix: (pe.isEVProject && !_leadHasCharger(q.leadId)) ? _emailTplText('chargerArrivedSuffix', {}) : '' };
+    return { subject: _emailTplSubject(pe.platformTplKey, pctx), body: _emailTplText(pe.platformTplKey, pctx) };
+  }
+  const bc = pe.baseCtx || {};
+  return _buildDirectQuoteEmail({ q, lead: bc.lead, cust: bc.cust, projectPhrase: pe.projectPhrase, total: pe.totalText,
+    addr: bc.addr, custFirst: bc.custFirst, isEVProject: pe.isEVProject, chargerRecs: bc.chargerRecs });
+}
+function _emToggleHasCharger(on){
+  const pe = _pendingEmail; if (!pe || pe.isCustomEmail || !pe.qid) return;
+  if (!pe.leadId || !getLead(pe.leadId)) return;   // never create a job from here
+  try{
+    upsertLead({ id: pe.leadId, customerHasCharger: !!on });
+    const built = _emBuildPrimary(pe); if (!built) return;
+    pe.origSubject = built.subject; pe.origBody = built.body;
+    const ta = document.getElementById('em-body'), sj = document.getElementById('em-subject');
+    if (ta) ta.value = _emReflow(built.body);
+    if (sj) sj.value = built.subject;
+    pe._comboOn = false;
+    if (typeof _emailModalResetButtons === 'function') _emailModalResetButtons();
+    _emRefreshCombinedBlock();   // two or more quotes ticked → rebuild the combined email on the new wording
+    toast(on ? 'Charger text removed — steps renumbered' : 'Charger text restored', 'success');
+  }catch(e){ console.warn('[GK] has-charger toggle', e); toast('Could not rebuild the email — edit the text by hand', 'error'); }
+}
 function _buildEVStyleQuoteEmail({ q, custFirst, projectPhrase, total, addr, isEVProject, chargerRecs }) {
   const isEV = (q.jobType === 'ev-residential');
+  // crm-2026-12-19a: the customer already has the charger → no "About your EV charger"
+  // section and the plain step 3 (get scheduled) instead of steps 3–4 (order charger, schedule).
+  const wantsChargerText = isEV && !_leadHasCharger(q.leadId);
   const ctx = {
     firstName: custFirst, projectPhrase, quoteId: q.id, address: addr, total,
     scopeBlock: _buildScopeText(q),
-    chargerBlock: isEV ? _emailTplText('chargerSection', { chargerRecs }) : '',
+    chargerBlock: wantsChargerText ? _emailTplText('chargerSection', { chargerRecs }) : '',
     paymentBlock: _buildPaymentScheduleText(q),
-    orderSteps: _emailTplText(isEV ? 'evOrderSteps' : 'stdOrderStep', {}),
+    orderSteps: _emailTplText(wantsChargerText ? 'evOrderSteps' : 'stdOrderStep', {}),
     signoff: _emailSignoffText()
   };
   return { subject: _emailTplSubject('evStyle', ctx), body: _emailTplText('evStyle', ctx) };
@@ -24194,10 +24255,10 @@ function _jobAddrForQuote(q){ const l=q&&q.leadId?getLead(q.leadId):null; return
 // function, 15-minute blocks at the same $160/hr: +$40 per 15 min beyond the
 // free 60-minute round trip, rounded to the nearest block (7 min over → $0,
 // 8 min over → $40, 23 → $40, 38 → $80 …).
-const TRAVEL_FREE_MIN = 60, TRAVEL_BLOCK_MIN = 15, TRAVEL_BLOCK_FEE = 40;
+const TRAVEL_FREE_MIN = 60, TRAVEL_BLOCK_MIN = 15, TRAVEL_BLOCK_FEE = 43.75;   // crm-2026-12-19a (Jon): travel follows the $175/hr crew rate (was $40 = $160/hr)
 function travelAdderFor(minutes) {
   const over = Math.max(0, (parseInt(minutes, 10) || 0) - TRAVEL_FREE_MIN);
-  return Math.round(over / TRAVEL_BLOCK_MIN) * TRAVEL_BLOCK_FEE;
+  return Math.round(Math.round(over / TRAVEL_BLOCK_MIN) * TRAVEL_BLOCK_FEE);   // whole dollars: 44 / 88 / 131 / 175 …
 }
 
 async function autoCalcTravel(qid){
@@ -38027,7 +38088,7 @@ const AI_ESTIMATOR_PRICING_RULES = {
     machine6inch: { base: 650, perFootBeyondBase: 15 },
     machinePvc18inch: { base: 750, perFootBeyondBase: 20 }
   },
-  travel: { freeMinutesRoundTrip: 60, ratePerHour: 160 },
+  travel: { freeMinutesRoundTrip: 60, ratePerHour: 175 },
   irrigation: { contingencyLineItem: 75, tripCharge: 75 },
   minimumMargin: { floorPercent: 15 },
   distanceBuffer: { percent: 15 },
@@ -38211,7 +38272,7 @@ function _renderAIDraftResult(draft) {
   const rentals = Array.isArray(draft.rentals) ? draft.rentals : [];
   const assumptions = Array.isArray(draft.assumptions) ? draft.assumptions : [];
   const sc = draft.sanityCheck || {};
-  const labor = (parseFloat(draft.laborHours) || 0) * (parseFloat(draft.laborRate) || 160);
+  const labor = (parseFloat(draft.laborHours) || 0) * _aiRate(draft.laborRate);
   const matsTotal = lines.reduce((s, ln) => s + (parseFloat(ln.qty)||0) * (parseFloat(ln.unitCost)||0) * (1 + _markupPct(ln.markup)/100), 0);
   const rentalsTotal = rentals.reduce((s, r) => s + (parseFloat(r.cost)||0), 0);
   const permit = parseFloat(draft.permitFee) || 0;
@@ -38292,7 +38353,7 @@ function _renderAIDraftResult(draft) {
       <div style="background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--r);padding:10px;text-align:center">
         <div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.4px">Labor</div>
         <div style="font-size:14px;font-weight:600;color:var(--green);font-family:var(--mono);margin-top:2px">${fmt$(labor)}</div>
-        <div style="font-size:11px;color:var(--text-muted)">${(parseFloat(draft.laborHours)||0).toFixed(1)} hrs × $${parseFloat(draft.laborRate)||160}/hr</div>
+        <div style="font-size:11px;color:var(--text-muted)">${(parseFloat(draft.laborHours)||0).toFixed(1)} hrs × $${_aiRate(draft.laborRate)}/hr</div>
       </div>
       <div style="background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--r);padding:10px;text-align:center">
         <div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.4px">Permit</div>
@@ -38354,8 +38415,8 @@ function applyAIDraft() {
     lines,
     rentals,
     laborHours: _aiNum(draft.laborHours, 0),
-    laborRate:  _aiNum(draft.laborRate, 160),
-    laborLines: [{desc:'', hours:_aiNum(draft.laborHours, 0), rate:_aiNum(draft.laborRate, 160)}],
+    laborRate:  _aiRate(draft.laborRate),
+    laborLines: [{desc:'', hours:_aiNum(draft.laborHours, 0), rate:_aiRate(draft.laborRate)}],
     permitFee:  _aiNum(draft.permitFee, _aiPermitFallback),
     scope: draft.scopeRewrite || q.scope,
     aiAssumptions: Array.isArray(draft.assumptions) ? draft.assumptions : [],
