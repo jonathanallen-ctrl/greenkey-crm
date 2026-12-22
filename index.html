@@ -1693,7 +1693,7 @@
       <!-- BUILD LABEL — BUMP THE TEXT ON EVERY PUSH (new date, or bump the letter for a same-day push).
            GitHub Pages can lag a push by a few minutes; this chip is how you know the deploy landed.
            If the chip doesn't show the expected build after Ctrl+F5, you're still on the old deploy. -->
-      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-19e</span>
+      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-22a</span>
       <div class="tright">
         <div class="swrap">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l3.5 3.5"/></svg>
@@ -29027,7 +29027,8 @@ async function initMSAL() {
       _gToken = tr.accessToken;
       await _onMSALSuccess(accounts[0]);
     } catch(e) {
-      console.log('[GK] Silent token failed, showing login screen');
+      console.log('[GK] Silent token failed, showing login screen', e);
+      _spNoteInitErr('silent-token', e);   // crm-2026-12-22a
       // Fall back to local session check
       const ses = JSON.parse(localStorage.getItem(SK)||'null');
       if (ses && Date.now()-ses.ts < 8*60*60*1000) {
@@ -29147,7 +29148,8 @@ async function _onMSALSuccess(account) {
     _startBackupTimer();
   } catch(e) {
     console.warn('[GK] SharePoint unavailable, using local data:', e);
-    toast('SharePoint sync failed — running with local data', 'error');
+    _spNoteInitErr('sign-in', e);   // crm-2026-12-22a
+    toast('SharePoint did not connect — working from this computer\'s copy and retrying in the background', 'error');
   }
   _syncStatusHide();
   await login(user);
@@ -29277,6 +29279,70 @@ async function _graphFetch(path, opts = {}) {
   const txt = await resp.text();
   if (!txt) return null;
   try { return JSON.parse(txt); } catch { return null; }
+}
+
+// ── SHAREPOINT LATE CONNECT (crm-2026-12-22a) ───────────────────────────
+// Jon 12/22: the red "Push to SharePoint skipped: site or list not
+// initialized" banner kept coming back. Cause: the SharePoint connection
+// (_spInit) was attempted exactly ONCE, at sign-in. If that one attempt
+// failed — network not up yet when the app opened, a Graph hiccup, or the
+// silent Microsoft token failing so the app fell back to the 8-hour local
+// session — _spSite/_spList stayed null for the rest of the session. Nothing
+// ever tried again, so every later edit raised the banner until a reload.
+//
+// Now the push (_syncToSP) and the 2-minute poll / tab-focus pull
+// (_trySyncFromSP) both call _spLateConnect() when the connection is
+// missing. It finishes whatever part of _spInit did not complete, and on
+// success the caller carries on exactly as a reload would have (pending push
+// first, through the normal merge + 95% guard, then a pull).
+//   • one attempt in flight at a time (shared promise)
+//   • after a failure, no new attempt for 20 s (rapid edits must not hammer Graph)
+//   • nothing is pushed or pulled here — this only connects
+let _spLateP = null, _spLateFailAt = 0, _spLateErr = '', _spLatePull = false;
+function _spNoteInitErr(where, e) {
+  try {
+    const msg = String((e && (e.errorCode || e.message)) || e || '').slice(0, 200);
+    localStorage.setItem('gk_sp_last_init_err', JSON.stringify({ at: new Date().toISOString(), where, msg }));
+  } catch (_) {}
+}
+async function _spLateConnect(reason) {
+  if (_spSite && _spList) return true;
+  if (!_msal) return false;
+  let hasAcct = false;
+  try { hasAcct = _msal.getAllAccounts().length > 0; } catch (_) {}
+  if (!_gToken && !hasAcct) return false;                 // genuinely not signed in to Microsoft
+  if (_spLateP) return _spLateP;
+  if (Date.now() - _spLateFailAt < 20000) return false;   // just failed — wait before the next try
+  _spLateP = (async () => {
+    try {
+      if (!_spSite) {
+        await _spInit();                                  // site + list + drive
+      } else {
+        if (!_spList)  _spList  = await _spEnsureList();
+        if (!_spDrive) _spDrive = await _spEnsureDrive();
+      }
+      if (!_spSite || !_spList) throw new Error('SharePoint list not found');
+      _spLateErr = ''; _spLateFailAt = 0;
+      console.log('[GK] SharePoint late connect OK (' + reason + ')');
+      try {   // take down the "not connected" banner if it is the one showing
+        const el = document.getElementById('critBanner'), m = document.getElementById('critBannerMsg');
+        if (el && m && /not connected on this computer|not initialized/.test(m.textContent || '')) el.classList.remove('show');
+      } catch (_) {}
+      try { _lastSyncErr = null; _renderSyncStatusDot(); } catch (_) {}
+      try { _startBackupTimer(); } catch (_) {}
+      try { toast('SharePoint reconnected — sync is back on', 'success'); } catch (_) {}
+      return true;
+    } catch (e) {
+      _spLateFailAt = Date.now();
+      _spLateErr = String((e && (e.errorCode || e.message)) || e || 'unknown error').slice(0, 160);
+      console.warn('[GK] SharePoint late connect failed (' + reason + '):', e);
+      _spNoteInitErr('late-connect:' + reason, e);
+      return false;
+    } finally {
+      _spLateP = null;
+    }
+  })();
+  return _spLateP;
 }
 
 // ── SHAREPOINT INIT ──
@@ -29750,8 +29816,17 @@ async function _syncToSP() {
   _syncTmr = null;
   if (_syncing) return;
   if (!_spSite || !_spList) {
-    criticalBanner('Push to SharePoint skipped: site or list not initialized. Your edits are saved locally but NOT synced. Reload the page and resolve any errors before editing further.');
-    return;
+    // crm-2026-12-22a: connect now instead of only reporting it (see _spLateConnect).
+    let _ok = false;
+    try { _ok = await _spLateConnect('push'); } catch (_) {}
+    if (!_ok) {
+      criticalBanner('SharePoint is not connected on this computer, so your edits are saved here but NOT synced yet. The CRM keeps retrying on its own — click the sync dot to retry now, or reload the page.' + (_spLateErr ? ' (Reason: ' + _spLateErr + ')' : ''));
+      _lastSyncErr = 'SharePoint not connected' + (_spLateErr ? ' — ' + _spLateErr : '');
+      try { _renderSyncStatusDot(); } catch (_) {}
+      return;   // _hasPendingPush stays set, so the edits go up as soon as the connection is back
+    }
+    if (_syncing) return;   // another push started while we were connecting
+    _spLatePull = true;     // this session never pulled — pull right after this push
   }
   _syncing = true;
   try {
@@ -29877,6 +29952,10 @@ async function _syncToSP() {
   } finally {
     _syncing = false;
     _archPushCtx = null;
+    if (_spLatePull) {   // crm-2026-12-22a: first pull after a late connect
+      _spLatePull = false;
+      setTimeout(() => { try { _lastVisibilitySync = 0; _trySyncFromSP('late-connect'); } catch (_) {} }, 800);
+    }
   }
 }
 
@@ -32593,7 +32672,19 @@ let _lastVisibilitySync = 0;
 const VISIBILITY_SYNC_COOLDOWN_MS = 90_000;
 
 function _trySyncFromSP(reason) {
-  if (!_gToken || !_spSite || !_spList || !S.user) return;
+  if (!S.user) return;
+  if (!_spSite || !_spList) {
+    // crm-2026-12-22a: the connection never came up at sign-in — try again here
+    // (quietly; the banner is only raised by the push side, when there is
+    // something unsynced to warn about). On success, run the normal pull.
+    if (reason !== 'late-connect') {
+      _spLateConnect(reason).then(ok => {
+        if (ok) { _lastVisibilitySync = 0; _trySyncFromSP('late-connect'); }
+      }).catch(() => {});
+    }
+    return;
+  }
+  if (!_gToken) return;
   if (_syncTmr) { console.log('[GK] Sync skipped (' + reason + '): local push queued'); return; }
   if (_syncing) { console.log('[GK] Sync skipped (' + reason + '): push in flight'); return; }
   const since = Date.now() - _lastVisibilitySync;
