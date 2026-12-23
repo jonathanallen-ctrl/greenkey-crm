@@ -1693,7 +1693,7 @@
       <!-- BUILD LABEL — BUMP THE TEXT ON EVERY PUSH (new date, or bump the letter for a same-day push).
            GitHub Pages can lag a push by a few minutes; this chip is how you know the deploy landed.
            If the chip doesn't show the expected build after Ctrl+F5, you're still on the old deploy. -->
-      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-22a</span>
+      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-23b</span>
       <div class="tright">
         <div class="swrap">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l3.5 3.5"/></svg>
@@ -2388,6 +2388,18 @@ const SPEC_JURIS = [
 // YYYY-MM-DD — those are not display and must never be routed through here.
 // ⚠ Parsed TEXTUALLY, not via `new Date()`. `new Date('2026-08-11')` is UTC
 // midnight, which renders as 08/10 in Eastern time — off by one, every time.
+// crm-2026-12-23b: date + time of day for file lists (Jon: five same-day quote PDFs
+// could not be told apart). Local time; falls back to mdy() for date-only values.
+function mdyTime(v) {
+  if (v === null || v === undefined || v === '') return '';
+  const str = (v instanceof Date) ? '' : String(v);
+  if (!(v instanceof Date) && !/T\d{2}:\d{2}/.test(str)) return mdy(v);
+  const d = (v instanceof Date) ? v : new Date(str);
+  if (isNaN(d.getTime())) return mdy(v);
+  let h = d.getHours(); const ap = h >= 12 ? 'PM' : 'AM'; h = h % 12 || 12;
+  return String(d.getMonth()+1).padStart(2,'0') + '/' + String(d.getDate()).padStart(2,'0') + '/' + d.getFullYear()
+    + ' ' + h + ':' + String(d.getMinutes()).padStart(2,'0') + ' ' + ap;
+}
 function mdy(v) {
   if (v === null || v === undefined || v === '') return '';
   if (v instanceof Date) {
@@ -20707,7 +20719,7 @@ function renderFMPhotos(jobId, cat) {
     <td><div class="fm-mini-thumb" onclick="openLightboxById('${jobId}','${cat}','${f.id}')">${_miniMedia}</div></td>
     <td style="font-size:12.5px">${escHtml(f.name)}</td>
     <td style="font-family:var(--mono);font-size:11px;color:var(--text-muted)">${fmtSize(f.size)}</td>
-    <td style="font-size:11px;color:var(--text-muted)">${mdy(f.uploadedAt)||'—'}</td>
+    <td style="font-size:11px;color:var(--text-muted);white-space:nowrap">${mdyTime(f.uploadedAt)||'—'}</td>
     <td style="font-size:11px;color:var(--text-muted)">${escHtml(f.uploadedBy||'—')}</td>
     <td><button class="li-del" onclick="fmDeleteFile('${f.id}','${jobId}','${cat}',null)" title="Delete">×</button></td>
   </tr>`;
@@ -20764,7 +20776,7 @@ function renderFMDocuments(jobId) {
       <td><a href="javascript:void(0)" onclick="openFMFile('${f.id}')" style="color:var(--blue);font-size:12.5px;text-decoration:none;cursor:pointer">${escHtml(f.name)}</a></td>
       <td style="font-family:var(--mono);font-size:10.5px;color:var(--text-muted)">${ext}</td>
       <td style="font-family:var(--mono);font-size:11px;color:var(--text-muted)">${fmtSize(f.size)}</td>
-      <td style="font-size:11px;color:var(--text-muted)">${mdy(f.uploadedAt)||'—'}</td>
+      <td style="font-size:11px;color:var(--text-muted);white-space:nowrap">${mdyTime(f.uploadedAt)||'—'}</td>
       <td style="font-size:11px;color:var(--text-muted)">${escHtml(f.uploadedBy||'—')}</td>
       <td style="white-space:nowrap">
         <button onclick="fmDownloadFile('${f.id}')" title="Download to disk" style="background:none;border:1px solid var(--border);border-radius:4px;padding:2px 7px;cursor:pointer;color:var(--text-secondary);font-size:11px;margin-right:4px" onmouseover="this.style.borderColor='var(--blue)';this.style.color='var(--blue)'" onmouseout="this.style.borderColor='var(--border)';this.style.color='var(--text-secondary)'">↓</button>
@@ -20810,9 +20822,30 @@ function fmDragLeave(dzId)    { document.getElementById(dzId)?.classList.remove(
 function fmDrop(e, jobId, cat, subFolder, dzId) {
   e.preventDefault();
   document.getElementById(dzId)?.classList.remove('over');
-  const files = Array.from(e.dataTransfer.files);
-  if (!files.length) return;
+  // crm-2026-12-23a: a drop that carries no file used to do NOTHING (box went
+  // green, then silence). The new Outlook does not hand attachments to a
+  // browser app at all, so that is what every Outlook drag looked like. Now:
+  // also look in dataTransfer.items, and if there is still no file, SAY so.
+  const dt = e.dataTransfer;
+  let files = [];
+  try { files = Array.from((dt && dt.files) || []); } catch (_) {}
+  if (!files.length) {
+    try {
+      Array.from((dt && dt.items) || []).forEach(it => {
+        if (it && it.kind === 'file') { const f = it.getAsFile(); if (f) files.push(f); }
+      });
+    } catch (_) {}
+  }
+  if (!files.length) { _fmDropNoFile(dt); return; }
   fmProcessFiles(files, jobId, cat, subFolder);
+}
+
+// crm-2026-12-23a: tell the user why a drop saved nothing, and what works.
+function _fmDropNoFile(dt) {
+  let types = [];
+  try { types = Array.from((dt && dt.types) || []); } catch (_) {}
+  try { console.warn('[fmDrop] drop carried no file — dataTransfer.types =', types); } catch (_) {}
+  toast('Nothing was saved — that drag did not carry a file. Outlook does not pass attachments straight to the CRM. Drag the attachment to your desktop (or click Download), then drag it here from there.', 'warning', 12000);
 }
 
 function fmFileInput(e, jobId, cat, subFolder) {
@@ -21505,7 +21538,7 @@ function renderLB() {
   }
   if (infoEl) infoEl.innerHTML = `
     <span style="font-weight:500;color:white;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escHtml(f.name)}</span>
-    <span style="color:rgba(255,255,255,0.45);font-size:11px">${fmtSize(f.size)} · ${mdy(f.uploadedAt)||'—'} · ${escHtml(f.uploadedBy||'—')}<span id="lb-px"></span>${_isVid ? ` · <a href="javascript:void(0)" onclick="fmDownloadFile('${escHtml(f.id)}')" style="color:#7fd1ff">⬇ Download</a>${f.spDriveItemId ? ` · <a href="javascript:void(0)" onclick="_lbVideoSpPlayer('${escHtml(f.id)}',true)" style="color:#7fd1ff">↗ Open in SharePoint player</a>` : ''}` : ''}</span>`;
+    <span style="color:rgba(255,255,255,0.45);font-size:11px">${fmtSize(f.size)} · ${mdyTime(f.uploadedAt)||'—'} · ${escHtml(f.uploadedBy||'—')}<span id="lb-px"></span>${_isVid ? ` · <a href="javascript:void(0)" onclick="fmDownloadFile('${escHtml(f.id)}')" style="color:#7fd1ff">⬇ Download</a>${f.spDriveItemId ? ` · <a href="javascript:void(0)" onclick="_lbVideoSpPlayer('${escHtml(f.id)}',true)" style="color:#7fd1ff">↗ Open in SharePoint player</a>` : ''}` : ''}</span>`;
   if (ctrEl)  ctrEl.textContent = `${LBIdx+1} / ${LBFiles.length}`;
   const prevEl = document.getElementById('lb-prev');
   const nextEl = document.getElementById('lb-next');
@@ -21582,7 +21615,7 @@ function renderFMJobCat(jobId, cat) {
         <a href="javascript:void(0)" onclick="openFMFile('${f.id}')" style="color:var(--blue);text-decoration:none;cursor:pointer;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(f.name)}">${escHtml(f.name)}</a>
         <span style="font-family:var(--mono);font-size:10.5px;color:var(--text-muted);flex-shrink:0">${ext}</span>
         <span style="font-family:var(--mono);font-size:10.5px;color:var(--text-muted);flex-shrink:0">${fmtSize(f.size)}</span>
-        <span style="font-size:10.5px;color:var(--text-muted);flex-shrink:0">${mdy(f.uploadedAt)||''}</span>
+        <span style="font-size:10.5px;color:var(--text-muted);flex-shrink:0;white-space:nowrap">${mdyTime(f.uploadedAt)||''}</span>
         <button onclick="fmDownloadFile('${f.id}')" title="Download to disk" style="background:none;border:1px solid var(--border);border-radius:4px;padding:1px 6px;cursor:pointer;color:var(--text-secondary);font-size:11px;flex-shrink:0" onmouseover="this.style.borderColor='var(--blue)';this.style.color='var(--blue)'" onmouseout="this.style.borderColor='var(--border)';this.style.color='var(--text-secondary)'">↓</button>
         <button class="li-del" style="flex-shrink:0" onclick="fmDeleteFile('${f.id}','${jobId}','documents',null)" title="Delete">×</button>
       </div>`;
