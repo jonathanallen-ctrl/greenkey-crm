@@ -1693,7 +1693,7 @@
       <!-- BUILD LABEL — BUMP THE TEXT ON EVERY PUSH (new date, or bump the letter for a same-day push).
            GitHub Pages can lag a push by a few minutes; this chip is how you know the deploy landed.
            If the chip doesn't show the expected build after Ctrl+F5, you're still on the old deploy. -->
-      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-23b</span>
+      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-23c</span>
       <div class="tright">
         <div class="swrap">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l3.5 3.5"/></svg>
@@ -31793,6 +31793,9 @@ async function _writeBackupSnapshot() {
     _writeMonthlyBackup(body).catch(e => console.warn('[GK] Monthly backup failed:', e));
     // Best-effort cleanup; failure here doesn't matter to the user.
     _pruneOldBackups().catch(e => console.warn('[GK] Backup pruning failed:', e));
+    // crm-2026-12-23c: the text-thread export rides along with every backup.
+    // Not awaited and never throws — a failed export must not touch the backup.
+    _smsExportWrite().catch(e => console.warn('[GK] Text export failed:', e));
     return result;
   } catch(e) {
     console.warn('[GK] Backup failed:', e);
@@ -31851,6 +31854,161 @@ function _startBackupTimer() {
     _writeBackupSnapshot();
     _backupTmr = setInterval(_writeBackupSnapshot, BACKUP_INTERVAL_MS);
   }, BACKUP_INITIAL_DELAY_MS);
+}
+
+// ══════════════════════════════════════════════════════════════════
+// TEXT-THREAD EXPORT (crm-2026-12-23c — Jon 12/23: "so my morning brief can
+// read customer text messages").
+//
+// The words of the texts live only in the texting server's database; the
+// gk_backup_ files carry just "a text arrived". After every automatic backup
+// this asks the server for the last 30 days of texts (GET /sms/export, Microsoft
+// sign-in, needs worker-2026-12-23a or later), adds the customer id and name
+// from this browser's jobs, and writes two files beside the backups:
+//   GreenKeyCRM_Backups/sms/gk_sms_recent.json — last 3 days (the daily read)
+//   GreenKeyCRM_Backups/sms/gk_sms_latest.json — last 30 days (thread history)
+// Both are replaced each time. Same SharePoint permissions as the backups.
+//
+// ⚠ EXPORT ONLY. Nothing here is written to localStorage, nothing is added to
+// SYNC_KEYS, and nothing is sent to a customer. The texts are held in memory
+// for the few seconds the write takes and then dropped. Do not "cache" them.
+// ⚠ Written only while a CRM tab is open and signed in (like the backups), so
+// _meta.writtenAt says how fresh the file is.
+const SMS_EXPORT_DIR         = SP_BACKUP_DIR + '/sms';
+const SMS_EXPORT_DAYS        = 30;
+const SMS_EXPORT_RECENT_DAYS = 3;
+let _smsExportBusy = false;
+
+async function _smsExportFetch(days) {
+  const all = [];
+  let after = 0;
+  for (let page = 0; page < 80; page++) {          // 80 × 500 = 40,000 texts; a stop, not a target
+    const tok = await _archSilentToken();
+    const r = await fetch(SMS_WORKER_URL.replace(/\/$/, '') + '/sms/export?days=' + days + '&limit=500&after=' + after,
+      { method: 'GET', headers: { 'Authorization': 'Bearer ' + tok } });
+    if (r.status === 404) throw new Error('the texting server does not have the export route yet (worker-2026-12-23a not deployed)');
+    let j = null; try { j = await r.json(); } catch (_) {}
+    if (!r.ok || !j || j.ok === false || !Array.isArray(j.messages)) throw new Error((j && j.error) || ('texting server answered ' + r.status));
+    for (const m of j.messages) all.push(m);
+    if (!j.next) return all;
+    after = j.next;
+  }
+  throw new Error('more texts than the export expects — nothing written');
+}
+
+// "jonathan.allen@…" / "Jonathan" → "Jon"; "sherri.allen@…" → "Sherri".
+function _smsExportPerson(who) {
+  let s = String(who || '').trim(); if (!s) return '';
+  if (s.indexOf('@') > 0) s = s.split('@')[0].split(/[._-]/)[0];
+  if (/^\+?\d[\d\s().-]*$/.test(s)) return s;       // an unlisted phone stays a number
+  s = s.charAt(0).toUpperCase() + s.slice(1).toLowerCase();
+  return s === 'Jonathan' ? 'Jon' : s;
+}
+
+function _smsExportEastern(iso) {
+  try {
+    return new Date(iso).toLocaleString('en-US', { timeZone: 'America/New_York', weekday: 'short', year: 'numeric', month: '2-digit', day: '2-digit', hour: 'numeric', minute: '2-digit' }) + ' ET';
+  } catch (_) { return ''; }
+}
+
+// rows = what /sms/export returned. Pure: reads the jobs and customers, writes nothing.
+function _smsExportBuild(rows, now, leads, customers, archRows) {
+  const leadById = new Map();
+  (archRows || []).forEach(r => { if (r && r.id && r.L) leadById.set(r.id, r.L); });   // cloud-archived jobs (slim copy)
+  (leads || []).forEach(l => { if (l && l.id) leadById.set(l.id, l); });
+  const resolve = _custResolver(customers || []);
+  const d10 = v => String(v || '').replace(/\D/g, '').slice(-10);
+  // number → customer, only when exactly one customer has that number
+  const byPhone = new Map();
+  (customers || []).forEach(c => {
+    if (!c || !c.id || c.mergedInto) return;
+    [c.phone, c.phone2, c.altPhone].forEach(p => { const k = d10(p); if (k.length !== 10) return; if (!byPhone.has(k)) byPhone.set(k, new Set()); byPhone.get(k).add(c.id); });
+  });
+  const out = rows.map(m => {
+    const lid = String(m.lead_id || '');
+    const isForm = lid.indexOf('webform:') === 0;
+    const linked = !!lid && lid !== 'unrouted' && !isForm;
+    const lead = linked ? (leadById.get(lid) || null) : null;
+    let cust = lead && lead.customerId ? resolve(lead.customerId) : null;
+    let matchedBy = cust ? 'job' : '';
+    if (!cust) {
+      const set = byPhone.get(d10(m.phone));
+      if (set && set.size === 1) { cust = resolve(Array.from(set)[0]); if (cust) matchedBy = 'phone number'; }
+    }
+    const fromUs = m.direction === 'out';
+    const nAtt = (Number(m.media_count) || 0) + (Number(m.link_count) || 0);
+    const o = {
+      jobNumber: linked ? lid : '',
+      customerId: cust ? cust.id : ((lead && lead.customerId) || ''),
+      customerName: cust ? custFullName(cust) : ((lead && lead.customerName) || m.name_hint || ''),
+      phone: m.phone || '',
+      at: m.created_at,
+      atEastern: _smsExportEastern(m.created_at),
+      direction: fromUs ? 'from GreenKey' : 'from customer'
+    };
+    if (fromUs) {
+      o.sentBy = m.sender_kind === 'automatic' ? 'automatic' : (_smsExportPerson(m.sender_who) || 'unknown');
+      o.sentVia = m.sender_kind === 'automatic' ? 'server, by itself' : m.sender_kind === 'cell' ? 'reply from their own cell phone' : 'CRM';
+      if (m.template_key) o.template = m.template_key;
+      if (m.status) o.deliveryStatus = m.status;
+    }
+    o.text = m.body || '';
+    o.hasAttachment = nAtt > 0;
+    o.attachmentCount = nAtt;
+    if (!linked) o.notLinkedToAJob = isForm ? 'website form not yet imported into the CRM' : 'no job on file for this number';
+    if (matchedBy === 'phone number') o.customerMatchedBy = 'phone number';
+    return o;
+  });
+  out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));     // newest first
+  const meta = (list, days) => ({
+    writtenAt: now.toISOString(),
+    writtenAtEastern: _smsExportEastern(now.toISOString()),
+    messageCount: list.length,
+    daysCovered: days,
+    newestMessageAt: list.length ? list[0].at : '',
+    oldestMessageAt: list.length ? list[list.length - 1].at : '',
+    order: 'newest first',
+    source: 'GreenKey CRM text export (' + ((document.getElementById('crm-build-lbl') || {}).textContent || '').trim() + ')',
+    writtenBy: _archWho(),
+    notes: [
+      'Written by an open, signed-in CRM each time the automatic backup runs (about every 30 minutes). If no CRM was open, writtenAt shows how old this is.',
+      'jobNumber on a customer reply is the job most recently tied to that phone number. For a customer with more than one job, trust customerId over jobNumber.',
+      'sentBy for a template text sent from the CRM is whoever was signed in; "template" names the template. sentBy "automatic" = sent by the server by itself.',
+      'attachmentCount = pictures/videos attached plus documents texted as a link. The media itself is not in this file.',
+      'Blank jobNumber = the text is not linked to a job (see notLinkedToAJob).'
+    ]
+  });
+  const cut = new Date(now.getTime() - SMS_EXPORT_RECENT_DAYS * 86400000).toISOString();
+  const recent = out.filter(x => x.at >= cut);
+  return {
+    latest: { _meta: meta(out, SMS_EXPORT_DAYS), messages: out },
+    recent: { _meta: Object.assign(meta(recent, SMS_EXPORT_RECENT_DAYS), { fullHistoryFile: 'gk_sms_latest.json (' + SMS_EXPORT_DAYS + ' days, same folder)' }), messages: recent }
+  };
+}
+
+async function _smsExportWrite() {
+  if (_smsExportBusy) return null;
+  if (!_gToken || !_spDrive) return null;
+  _smsExportBusy = true;
+  try {
+    const rows = await _smsExportFetch(SMS_EXPORT_DAYS);
+    // Never replace a good file with an empty one (30 days with no texts does not happen).
+    if (!rows.length) { console.warn('[GK] Text export skipped: the server returned no texts.'); return null; }
+    const built = _smsExportBuild(rows, new Date(), getLeads(), getCustomers(),
+      (typeof _archLiveRows === 'function') ? _archLiveRows() : []);
+    const put = async (name, obj) => {
+      const resp = await fetch(`https://graph.microsoft.com/v1.0/drives/${_spDrive}/root:/${encodeURI(SMS_EXPORT_DIR + '/' + name)}:/content`, {
+        method: 'PUT', headers: { 'Authorization': `Bearer ${_gToken}`, 'Content-Type': 'application/json' }, body: JSON.stringify(obj, null, 1) });
+      if (!resp.ok) throw new Error('SharePoint upload of ' + name + ' failed (' + resp.status + ')');
+    };
+    await put('gk_sms_latest.json', built.latest);
+    await put('gk_sms_recent.json', built.recent);
+    console.log('[GK] Text export written: ' + built.latest.messages.length + ' text(s) in gk_sms_latest.json, ' + built.recent.messages.length + ' in gk_sms_recent.json');
+    return { latest: built.latest.messages.length, recent: built.recent.messages.length };
+  } catch (e) {
+    console.warn('[GK] Text export failed (the backup itself is not affected):', e && e.message || e);
+    return null;
+  } finally { _smsExportBusy = false; }
 }
 
 
