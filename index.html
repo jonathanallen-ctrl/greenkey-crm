@@ -1203,7 +1203,7 @@
       </div>
       <div>
         <div style="font-size:11px;font-weight:500;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px">End</div>
-        <input id="sched-end-input" type="time" step="1800" style="width:100%;background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--r);padding:7px 9px;font-family:var(--font);font-size:13px;color:var(--text-primary);outline:none">
+        <input id="sched-end-input" type="time" step="900" style="width:100%;background:var(--bg-elevated);border:1px solid var(--border);border-radius:var(--r);padding:7px 9px;font-family:var(--font);font-size:13px;color:var(--text-primary);outline:none">
       </div>
     </div>
     <div style="margin-bottom:8px;font-size:11px;color:var(--text-muted);background:var(--bg-elevated);padding:8px 10px;border-radius:var(--r);line-height:1.5">
@@ -1693,7 +1693,7 @@
       <!-- BUILD LABEL — BUMP THE TEXT ON EVERY PUSH (new date, or bump the letter for a same-day push).
            GitHub Pages can lag a push by a few minutes; this chip is how you know the deploy landed.
            If the chip doesn't show the expected build after Ctrl+F5, you're still on the old deploy. -->
-      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-23c</span>
+      <span id="crm-build-lbl" title="CRM build — bumped in index.html on every push. If this doesn't match the latest push label, GitHub Pages hasn't finished deploying yet." style="font-size:10.5px;color:var(--text-muted);border:1px solid var(--border);border-radius:10px;padding:2px 8px;white-space:nowrap;flex-shrink:0">crm-2026-12-31a</span>
       <div class="tright">
         <div class="swrap">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="6.5" cy="6.5" r="4.5"/><path d="M10 10l3.5 3.5"/></svg>
@@ -2419,6 +2419,17 @@ function fmtPhone(el) {
   el.value = v;
 }
 
+// crm-2026-12-31a (Sherri, via Jon): an address is written the postal way -
+// "Street, City, VA 23059" - with NO comma between the state and the ZIP.
+// DISPLAY / PRINT ONLY. The geocoder callers deliberately keep their old
+// comma-joined string: geocodeOne() reuses a cached hit only when the address
+// text is identical, so changing those would re-geocode every job once.
+function gkAddrDisplay(street, city, state, zip) {
+  const _t = v => String(v == null ? '' : v).trim();
+  const sz = [state, zip].map(_t).filter(Boolean).join(' ');
+  return [street, city, sz].map(_t).filter(Boolean).join(', ');
+}
+
 let _addrTimer = null;
 function setupAddrAutocomplete(streetId, cityId, stateId, zipId) {
   const inp = document.getElementById(streetId);
@@ -2501,7 +2512,7 @@ async function _fetchAddrSuggestions(q, drop, streetId, cityId, stateId, zipId) 
       if (!road) return; // skip results without a street
       const item = document.createElement('div');
       item.className = 'addr-item';
-      item.innerHTML = `<div class="addr-main">${escHtml(street || q)}</div><div class="addr-sub">${escHtml([city, state, zip].filter(Boolean).join(', '))}</div>`;
+      item.innerHTML = `<div class="addr-main">${escHtml(street || q)}</div><div class="addr-sub">${escHtml(gkAddrDisplay('', city, state, zip))}</div>`;
       item.addEventListener('click', () => {
         const sEl = document.getElementById(streetId);
         const cEl = document.getElementById(cityId);
@@ -4822,7 +4833,7 @@ function kbInstallChip(l, stageId, todayIso) {
   }
   const ms = l.milestones || {};
   if (ms.installCompleted && ms.installCompleted.done)
-    return _kbPill(w.past + ' ' + d, GREY[0], GREY[1], w.label + ' date: ' + long + ' — the tech marked it complete.');
+    return _kbPill(w.past + ' ' + d, GREY[0], GREY[1], w.label + ' date: ' + long + ' — marked complete.');
   if (w.date < today)
     return _kbPill('⚠ ' + w.label + ' was ' + d, 'rgba(231,76,60,.12)', '#e74c3c', w.label + ' date ' + long + ' has passed and the job is still in Installation. If the work is done, move it on; if not, put the new date on the job.');
   if (w.date === today)
@@ -4910,7 +4921,7 @@ function renderKanban(leads) {
       let techChip = '';
       if (['scheduled','installation','punch-list','waiting','post-install-docs'].includes(l.stage)) {
         if (_fms.installCompleted && _fms.installCompleted.done) {
-          techChip = `<span class="chip" style="background:rgba(46,204,113,.12);color:#2ecc71;border:1px solid rgba(46,204,113,.35)" title="Tech marked the install complete${_fms.installCompleted.date?(' '+_fms.installCompleted.date):''}${_fms.installCompleted.time?(' at '+_fms.installCompleted.time):''}">✓ Field done${_fms.installCompleted.time?(' '+_fms.installCompleted.time):''}</span>`;
+          techChip = `<span class="chip" style="background:rgba(46,204,113,.12);color:#2ecc71;border:1px solid rgba(46,204,113,.35)" title="${_fms.installCompleted.via==='crm' ? ('Marked complete in the CRM'+(_fms.installCompleted.by?(' by '+escHtml(_fms.installCompleted.by)):'')) : 'Tech marked the install complete'}${_fms.installCompleted.date?(' '+_fms.installCompleted.date):''}${_fms.installCompleted.time&&_fms.installCompleted.via!=='crm'?(' at '+_fms.installCompleted.time):''}">${_fms.installCompleted.via==='crm' ? '✓ Install done' : ('✓ Field done'+(_fms.installCompleted.time?(' '+_fms.installCompleted.time):''))}</span>`;
         } else if (_fms.techArrived && _fms.techArrived.done) {
           techChip = `<span class="chip" style="background:rgba(255,200,97,.12);color:#ffc861;border:1px solid rgba(255,200,97,.35)" title="Tech tapped Arrived${_fms.techArrived.date?(' '+_fms.techArrived.date):''}${_fms.techArrived.time?(' at '+_fms.techArrived.time):''}">🚐 On site${_fms.techArrived.time?(' '+_fms.techArrived.time):''}</span>`;
         }
@@ -5209,7 +5220,7 @@ function renderCustomerDetail(custId) {
   if (!wrap) return;
   const leads = _leadsForCustomer(custId);
   leads.sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt));
-  const addr = [c.street,c.city,c.state,c.zip].filter(Boolean).join(', ')||'—';
+  const addr = gkAddrDisplay(c.street,c.city,c.state,c.zip)||'—';
   const isCom = c.propertyType==='commercial';
   const biz = isCom && c.businessName ? c.businessName : '';
   const personName = custFullName(c);
@@ -6492,7 +6503,7 @@ async function _emailSherriMissUtilityTask(lead, custLabel, sherriUser, dueDate)
     }
   } catch (e) { console.warn('[GK] 811 email: token refresh failed:', e); }
   if (!canEmail) { console.warn('[GK] 811 email skipped — no Graph token'); return; }
-  const site = [lead.siteStreet, lead.siteCity, lead.siteState || 'VA', lead.siteZip].filter(Boolean).join(', ');
+  const site = gkAddrDisplay(lead.siteStreet, lead.siteCity, lead.siteState || 'VA', lead.siteZip);
   const jobUrl = location.origin + location.pathname + '#job-' + encodeURIComponent(lead.id);
   const html = `
     <div style="font-family:-apple-system,Segoe UI,Arial,sans-serif;max-width:560px;color:#1a1a1a">
@@ -7611,6 +7622,19 @@ function renderQuoteBuilder(qid){
               </select>
             </div>`;
         })()}
+        ${(() => {
+          // crm-2026-12-29b: "Made out to" - a different name on the quote / invoice PDF only.
+          if (typeof isQuoteBilledToReferrer === 'function' && isQuoteBilledToReferrer(q)) return '';
+          const _mot = (typeof quoteMadeOutTo === 'function') ? quoteMadeOutTo(q) : '';
+          return `
+            <div class="card" style="padding:10px 12px;margin-bottom:12px">
+              <div style="display:flex;align-items:center;gap:10px">
+                <div style="font-size:11px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px;flex-shrink:0">Made out to</div>
+                <input id="qb-madeoutto" type="text" maxlength="80" class="qb-sel" style="background-image:none" placeholder="Leave blank to use the customer's name" value="${escHtml(_mot)}" onchange="changeQuoteMadeOutTo('${q.id}', this.value)">
+              </div>
+              <div style="font-size:11px;color:var(--text-muted);margin-top:6px;line-height:1.4">Optional. Prints on the quote and invoice PDF instead of the customer's name (for example a landlord's company). The customer and job are not changed.</div>
+            </div>`;
+        })()}
         ${renderTotalsBox(q,totals,isAdmin,isQmerit)}
         ${isAdmin?renderMarginBox(q,totals,isQmerit):''}
         <div style="display:flex;flex-direction:column;gap:8px">
@@ -7828,7 +7852,7 @@ function renderQuickQuoteForm(q){
     ${`<div class="qq-section">
       <div class="qq-title">Scope Wording <span style="font-weight:400;color:var(--text-muted);font-size:11px">— optional, wording only, no price change (Sherri's scope format, 2026-08-05${q.jobType==='nema-1450' ? '; outlets 2026-09-15' : ''})</span></div>
       <div class="fg"><div class="fl">${q.jobType==='nema-1450' ? 'Where does the outlet go?' : 'Where does the charger go?'}</div>
-        <input class="li-inp" type="text" id="qq-charger-loc" value="${escHtml(qq.chargerLocText||'')}" placeholder="${q.jobType==='nema-1450' ? 'e.g. the garage wall to the right of the overhead door' : 'e.g. the exterior wall of the house to the left of the garage door'}" oninput="onQQChange('${q.id}')" style="width:100%">
+        <input class="li-inp" type="text" id="qq-charger-loc" value="${escHtml(qq.chargerLocText||'')}" placeholder="${q.jobType==='nema-1450' ? 'e.g. on the garage wall to the right of the overhead door' : 'e.g. on the exterior wall of the house to the left of the garage door'}" oninput="onQQChange('${q.id}')" style="width:100%">
       </div>
       <div class="fg" style="margin-top:8px"><div class="fl">Where is the panel?</div>
         <input class="li-inp" type="text" id="qq-panel-loc" value="${escHtml(qq.panelLocText||'')}" placeholder="e.g. in the back right corner of the garage" oninput="onQQChange('${q.id}')" style="width:100%">
@@ -10357,6 +10381,17 @@ function _runRoutingSentence(segs, gauge, metal, includedFt, cable){
   });
   return { inline: '', sentence: ` The route runs ${parts.join(', then ')}.` };
 }
+// crm-2026-12-31a (Jon / Sherri): the office types the location the way it reads -
+// "on the exterior wall..." - and the sentence already supplied an "on", so the
+// scope came out "...EV charger on on the exterior wall". "on" is now added ONLY
+// when the typed text does not already open with a placement word.
+const _SCOPE_LOC_LEAD = /^(?:(?:on|onto|upon|in|within|into|at|to|by|near|next|beside|behind|under|underneath|beneath|below|above|over|between|along|alongside|across|against|adjacent|around|opposite|approximately|about|just|directly|immediately|mounted|centered|located)\b|(?:inside|outside)\s+(?:of\s+)?(?:the|a|an|their|his|her)\b)/i;
+function _scopeOnLoc(loc){
+  const t = String(loc||'').trim();
+  if (!t) return '';
+  if (_SCOPE_LOC_LEAD.test(t)) return t.charAt(0).toLowerCase() + t.slice(1);
+  return 'on ' + t;
+}
 function _autoScopePrimary(q){
   const qq = q.qq || {};
   const loc = qq.panelLocation==='garage' ? 'garage' : 'interior/basement';
@@ -10472,7 +10507,7 @@ function _autoScopePrimary(q){
     }
     const _oLoc = (qq.chargerLocText || '').trim().replace(/\.+$/,'') || (qq.nemaLocation==='outside' ? '[INSERT OUTLET LOCATION] (exterior)' : '[INSERT OUTLET LOCATION]');
     const _pLoc = (qq.panelLocText || '').trim().replace(/\.+$/,'') || '[INSERT PANEL LOCATION]';
-    const s1 = `Install a NEMA 14-50 outlet on ${_oLoc}.`;
+    const s1 = `Install a NEMA 14-50 outlet ${_scopeOnLoc(_oLoc)}.`;
     const s2 = `Install a ${breakerName} breaker and run ${wirePhrase} from the panel located ${_pLoc} to the outlet, approximately ${totalFt} feet.${routeTail}`;
     const _tn = qq.tandemBreakers || 0;
     const _tW = ['', 'One', 'Two', 'Three'];
@@ -10554,7 +10589,7 @@ function _autoScopePrimary(q){
   // 2026-08-05): "[INSERT …]" is impossible to miss on review, where a generic
   // sentence hides the gap and slips through to the customer. Square brackets
   // on purpose — <angle brackets> read as an HTML tag and can vanish in the PDF.
-  const s1 = `Install a ${chargerName} on ${_chLoc || '[INSERT CHARGER LOCATION]'}.`;
+  const s1 = `Install a ${chargerName} ${_scopeOnLoc(_chLoc || '[INSERT CHARGER LOCATION]')}.`;
   const _snapS = (_sLead && _sLead.electricalSnapshot) || {};
   const wireOpt = _evnemaWire(qq);
   const _amps = wireOpt.id === '8cu' ? 50 : 60;
@@ -14014,6 +14049,23 @@ function changeQuoteBillTo(qid, newCustId) {
     toast(`Bill-to: ${label}`, 'success');
   }
 }
+// crm-2026-12-29b (Jon, Patel / KCK Real Estate LLC): optional "Made out to" name
+// typed on a quote. Prints on the quote PDF and the invoice PDF in place of the
+// customer's name, with "Attn: <customer>" under it. The customer record, the
+// job, texts, emails and the calendar are NOT touched. Ignored when the quote is
+// billed to a referrer (AF1 / Red E Charge) - that record is already the bill-to.
+// Not a price field, so it can be set on an accepted (locked) quote.
+function quoteMadeOutTo(q){
+  return String((q && q.madeOutTo) || '').replace(/\s+/g,' ').trim().slice(0,80);
+}
+function changeQuoteMadeOutTo(qid, val){
+  const q = getQuote(qid); if (!q) return;
+  const v = String(val || '').replace(/\s+/g,' ').trim().slice(0,80);
+  if (v === quoteMadeOutTo(q)) return;
+  upsertQuote({ ...q, madeOutTo: v });
+  const el = document.getElementById('qb-madeoutto'); if (el && el.value !== v) el.value = v;
+  toast(v ? ('Made out to: ' + v + ' \u2014 press Save Quote to file a new PDF') : 'Made out to cleared \u2014 the customer\u2019s name prints again', 'success');
+}
 // Clone a quote as a new option for the same lead. Preserves scope, line items,
 // totals, and plug-type choices — just resets identity, status, timestamps, and
 // any pending-revision state, then opens the builder on the copy.
@@ -14319,7 +14371,26 @@ function pdfCustomerBlock(doc,cust,lead,y,q){
   }
 
   // BILL TO (or QUOTE FOR if no split)
-  _renderParty(isSplit ? 'BILL TO:' : 'QUOTE FOR:', billTo);
+  // crm-2026-12-29b: a "Made out to" name typed on the quote prints in place of
+  // the customer's name, with the customer as "Attn:". Never on a referrer split.
+  const _mot = (!isSplit && q && typeof quoteMadeOutTo === 'function') ? quoteMadeOutTo(q) : '';
+  if (_mot) {
+    doc.setFont('helvetica','bold');doc.setFontSize(8);doc.setTextColor(...GRAY);
+    doc.text('QUOTE FOR:',36,y);y+=13;
+    doc.setFont('helvetica','bold');doc.setFontSize(11);doc.setTextColor(...DARK);
+    const _motLines = doc.splitTextToSize(_mot, 370);   // stays clear of the box at the right
+    doc.text(_motLines,36,y);y+=14*_motLines.length;
+    doc.setFont('helvetica','normal');doc.setFontSize(9);doc.setTextColor(...GRAY);
+    if (cust) {
+      const _p = custFullName(cust);
+      const _attn = (_p && _p!=='Unnamed' && _p!=='Unknown') ? _p : (cust.businessName || '');
+      if (_attn && _attn.toLowerCase() !== _mot.toLowerCase()) { doc.text('Attn: '+_attn,36,y);y+=12; }
+      if (cust.phone) { doc.text(cust.phone,36,y);y+=12; }
+      if (cust.email) { doc.text(cust.email,36,y);y+=12; }
+    }
+  } else {
+    _renderParty(isSplit ? 'BILL TO:' : 'QUOTE FOR:', billTo);
+  }
   if (isSplit && q && q.poNumber) {
     doc.setFont('helvetica','normal');doc.setFontSize(9);doc.setTextColor(...GRAY);
     doc.text('PO #: '+q.poNumber,36,y);y+=12;
@@ -14364,7 +14435,7 @@ function pdfCustomerBlock(doc,cust,lead,y,q){
     const _cm = cust && cust.propertyType==='commercial';
     const _siteNm = _cm ? String(lead.siteName||'').trim() : '';
     const _tk = _cm ? String(lead.ticketNo||'').trim() : '';
-    const addrLines=[_siteNm||'', lead.siteStreet,[lead.siteCity,lead.siteState||'VA',lead.siteZip].filter(Boolean).join(', '), _tk ? ('Ticket / WO # ' + _tk) : ''].filter(Boolean);
+    const addrLines=[_siteNm||'', lead.siteStreet,gkAddrDisplay('', lead.siteCity, lead.siteState||'VA', lead.siteZip), _tk ? ('Ticket / WO # ' + _tk) : ''].filter(Boolean);
     doc.text(addrLines,36,y);y+=addrLines.length*12;
   }
   return y;
@@ -17364,6 +17435,14 @@ function _jobSiteAddress(lead){
   if(parts.length>=2) return parts.join(', ');
   return lead.siteAddress || lead.address || (parts.length?parts.join(', '):'');
 }
+// crm-2026-12-31a: the same address for SHOWING / TEXTING (no comma before the
+// ZIP). _jobSiteAddress above stays as it was - it feeds the geocoder.
+function _jobSiteAddressDisplay(lead){
+  if(!lead) return '';
+  const parts=[lead.siteStreet, lead.siteCity, (lead.siteState||'VA'), lead.siteZip].filter(Boolean);
+  if(parts.length>=2) return gkAddrDisplay(lead.siteStreet, lead.siteCity, lead.siteState||'VA', lead.siteZip);
+  return lead.siteAddress || lead.address || (parts.length?parts.join(', '):'');
+}
 function _renderJobRail(lead){
   const id=lead.id;
   const amt=getJobValueAmount(lead), inv=isJobInvoiced(lead), jv=getJobValue(lead);
@@ -18254,6 +18333,69 @@ function markInspectionFailed(leadId) {
   toast('Moved to Punch List — returns to Awaiting Inspection', 'warning');
 }
 
+// crm-2026-12-31a (Jon): ONE place in the CRM that does what the tech's
+// "Mark install complete" button does in the field app - stamp the
+// "Installation completed" milestone AND move the job to Post Install. Before
+// this the office had to change the stage and then find the milestone box in
+// the checklist further down the page.
+// Shown beside the Stage box only while the job is in Scheduling or
+// Installation and nobody has marked it complete. Once it is marked, the same
+// spot reads "Install complete <date>".
+function _jdInstallDoneHtml(lead){
+  if(!lead) return '';
+  const ic=(lead.milestones||{}).installCompleted;
+  if(ic&&ic.done){
+    return `<span style="font-size:11.5px;color:#2ecc71;font-weight:600" title="${escHtml(ic.via==='crm' ? ('Marked complete in the CRM'+(ic.by?' by '+ic.by:'')) : 'Marked complete in the field app')}">\u2713 Install complete${ic.date?' '+escHtml(mdy(ic.date)):''}</span>`;
+  }
+  if(lead.stage!=='scheduled'&&lead.stage!=='installation') return '';
+  return `<button class="btn btn-g" id="jd-instdone-btn" style="padding:4px 10px;font-size:12px;border-color:#2ecc71;color:#2ecc71" onclick="markInstallCompleteOffice('${lead.id}')" title="The work is finished: stamps Installation completed with the date and moves the job to Post Install - the same as the tech tapping Mark install complete in the field app.">\u2713 Mark install complete</button>`;
+}
+// "12/16", "12/16/26", "12/16/2026" or "2026-12-16" -> "2026-12-16"; '' when it is not a real date.
+function _jdParseDoneDate(txt, todayIso){
+  const t=String(txt||'').trim(); let y,m,d;
+  let x=t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if(x){ y=+x[1]; m=+x[2]; d=+x[3]; }
+  else {
+    x=t.match(/^(\d{1,2})[\/\-.](\d{1,2})(?:[\/\-.](\d{2}|\d{4}))?$/);
+    if(!x) return '';
+    m=+x[1]; d=+x[2];
+    if(x[3]) y = x[3].length===2 ? 2000+ +x[3] : +x[3];
+    else { y=+String(todayIso).slice(0,4); const p=n=>String(n).padStart(2,'0'); if(`${y}-${p(m)}-${p(d)}`>todayIso) y--; }   // no year typed: the most recent such day
+  }
+  const dt=new Date(y,m-1,d);
+  if(dt.getFullYear()!==y||dt.getMonth()!==m-1||dt.getDate()!==d) return '';
+  const p=n=>String(n).padStart(2,'0');
+  return `${y}-${p(m)}-${p(d)}`;
+}
+function markInstallCompleteOffice(leadId){
+  const lead=getLead(leadId); if(!lead) return;
+  const today=_kbTodayIso();
+  let def=today;
+  try{ const w=_kbWorkDate(lead); if(w&&w.date&&w.date<=today) def=w.date; }catch(_){}
+  const ans=window.prompt('Mark this install complete?\n\nThis stamps "Installation completed" and moves the job to Post Install - the same as the tech tapping it in the field app.\n\nDate the work was finished:', mdy(def));
+  if(ans===null) return;
+  const iso=_jdParseDoneDate(ans, today);
+  if(!iso){ toast('That date was not understood - type it like 12/16/2026. Nothing was changed.', 'error'); return; }
+  if(iso>today){ toast('That date is in the future. Nothing was changed.', 'error'); return; }
+  const arr=getLeads();
+  const idx=arr.findIndex(l=>l.id===leadId);
+  if(idx<0) return;
+  const now=new Date().toISOString();
+  const who=(S.user&&S.user.name)||'Office';
+  if(!arr[idx].milestones) arr[idx].milestones={};
+  arr[idx].milestones.installCompleted=Object.assign({}, arr[idx].milestones.installCompleted||{}, {done:true, date:iso, at:now, by:who, via:'crm'});
+  arr[idx].jobNotes=(arr[idx].jobNotes||[]).concat([{ id:'note-instdone-'+Date.now().toString(36),
+    text:'Install marked complete in the CRM - work finished '+mdy(iso)+'.', authorName:who, timestamp:now }]);
+  arr[idx].updatedAt=now;
+  const _move=(arr[idx].stage==='scheduled'||arr[idx].stage==='installation');
+  saveLeads(arr);
+  // Same stage setter the dropdown uses, so the inspection-scheduling offer
+  // (or the phone task) fires exactly as it does for a hand-moved job.
+  if(_move) updateJobStage(leadId,'post-install-docs');
+  else toast('Install marked complete '+mdy(iso), 'success');
+  try{ if(S.jobDetailId===leadId) renderJobDetail(leadId); }catch(_){}
+}
+
 function updateJobStage(leadId, newStage) {
   const arr = getLeads();
   const idx = arr.findIndex(l => l.id === leadId);
@@ -19085,7 +19227,7 @@ function renderJobDetail(id) {
 
   const quotes = getQuotes().filter(q => q.leadId === id);
   const latestQ = quotes.sort((a,b)=>new Date(b.createdAt)-new Date(a.createdAt))[0];
-  const addr = [lead.siteStreet, lead.siteCity, lead.siteState||'VA', lead.siteZip].filter(Boolean).join(', ')||'—';
+  const addr = gkAddrDisplay(lead.siteStreet, lead.siteCity, lead.siteState || 'VA', lead.siteZip)||'—';
   const assignee = getUsers().find(u => u.id === lead.assignedTo);
   const doneCount = Object.values(ms).filter(v=>v?.done).length;
 
@@ -19117,6 +19259,7 @@ function renderJobDetail(id) {
         <select class="stg-row-sel" id="jd-stage-sel" onchange="updateJobStage('${id}',this.value)">
           ${STAGES.map(s=>`<option value="${s.id}"${s.id===lead.stage?' selected':''}>${escHtml(stageLabelFor(lead, s.id))}</option>`).join('')}
         </select>
+        ${(() => { try { return _jdInstallDoneHtml(lead); } catch (_) { return ''; } })()}
       </div>
     </div>
     <div style="display:flex;gap:8px;align-items:flex-start;flex-shrink:0;flex-wrap:wrap">
@@ -23457,7 +23600,7 @@ function _inspSetPickJob(jid){ _inspPickJob=jid||null; _renderInspPickAddr(); _r
 function _renderInspPickAddr(){
   const el=document.getElementById('insp-pick-addr'); if(!el) return;
   if(!_inspPickJob){ el.innerHTML=''; return; }
-  const lead=getLead(_inspPickJob); const addr=lead?_jobSiteAddress(lead):'';
+  const lead=getLead(_inspPickJob); const addr=lead?_jobSiteAddressDisplay(lead):'';
   if(!addr){ el.innerHTML=`<div style="font-size:12px;color:var(--text-muted);margin-bottom:10px">No service address on file for this job.</div>`; return; }
   el.innerHTML=`<div style="display:flex;align-items:center;gap:8px;background:var(--bg-elevated);border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-bottom:10px">
     <div style="flex:1;min-width:0"><div style="font-size:10.5px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.4px">Service address</div><div style="font-size:13px;font-weight:600">${escHtml(addr)}</div></div>
@@ -23465,7 +23608,7 @@ function _renderInspPickAddr(){
   </div>`;
 }
 function _inspInsertAddr(){
-  const lead=getLead(_inspPickJob); if(!lead) return; const addr=_jobSiteAddress(lead); if(!addr) return;
+  const lead=getLead(_inspPickJob); if(!lead) return; const addr=_jobSiteAddressDisplay(lead); if(!addr) return;
   const c=lead.customerId?getCustomer(lead.customerId):null; const nm=c?custFullName(c):(lead.customerName||'');
   const line=(nm?nm+' — ':'')+addr;
   const ta=document.getElementById('insp-sms-body'); if(!ta) return;
@@ -25645,7 +25788,7 @@ function renderTechPage(leadId) {
   const custName = cust ? custFullName(cust) : (lead.customerName || 'Unknown');
   const phone = cust?.phone || lead.customerPhone || '';
   const phoneE164 = toE164US ? toE164US(phone) : phone;
-  const addrLine = [lead.siteStreet, lead.siteCity, lead.siteState||'VA', lead.siteZip].filter(Boolean).join(', ');
+  const addrLine = gkAddrDisplay(lead.siteStreet, lead.siteCity, lead.siteState || 'VA', lead.siteZip);
   const addrQuery = encodeURIComponent(addrLine);
   const mapsHref = addrLine ? `https://maps.apple.com/?q=${addrQuery}` : '';
   const gmapsHref = addrLine ? `https://www.google.com/maps/search/?api=1&query=${addrQuery}` : '';
@@ -27827,7 +27970,7 @@ async function _executeDayConfirmations() {
           proposedEndTime:   fmtTimeCeil(slot.endTime),
           techName,
           scopeSummary: (lead.scopeOfWork || lead.description || '').slice(0, 1500),
-          siteAddress: [lead.siteStreet, lead.siteCity, lead.siteState||'VA', lead.siteZip].filter(Boolean).join(', ')
+          siteAddress: gkAddrDisplay(lead.siteStreet, lead.siteCity, lead.siteState || 'VA', lead.siteZip)
         })
       });
       if (!tokenResp.ok) {
@@ -30426,7 +30569,7 @@ function _buildLeadInfoPdfDoc(lead, customer) {
   row('Name', customFullNameSafe(customer));
   row('Phone', customer.phone || '');
   row('Email', customer.email || '');
-  row('Site address', [lead.siteStreet, lead.siteCity, lead.siteState || 'VA', lead.siteZip].filter(Boolean).join(', '));
+  row('Site address', gkAddrDisplay(lead.siteStreet, lead.siteCity, lead.siteState || 'VA', lead.siteZip));
 
   section('Job');
   row('Source', lead.source || '');
@@ -36211,7 +36354,7 @@ function _attachInboxRowToLead(row, lead, custId) {
   const via = row.source === 'phone-intake' ? 'Details sent after a phone call'
             : row.source === 'sms-ai'       ? 'Texted the business number'
             : 'Website form';
-  const addr = [row.address, row.city, row.state, row.postal_code].filter(Boolean).join(', ');
+  const addr = gkAddrDisplay(row.address, row.city, row.state, row.postal_code);
   const text = `📥 ${via}${when ? ' (' + when + ')' : ''} — existing customer, attached to this job instead of creating a new one.`
     + (row.message ? `\n"${String(row.message).trim()}"` : '')
     + (addr ? `\nAddress given: ${addr}` : '')
@@ -37676,7 +37819,7 @@ async function _notifyTeamOfQuoteAction(quoteId, data) {
   const totalNum = (typeof _quoteNet === 'function') ? _quoteNet(q) : (q.preProcessingTotal || q.quoteTotal || 0);
   const totalStr = totalNum.toLocaleString('en-US', { style:'currency', currency:'USD', minimumFractionDigits:2, maximumFractionDigits:2 });
   const addrStr = lead
-    ? [lead.siteStreet, lead.siteCity, lead.siteState||'VA', lead.siteZip].filter(Boolean).join(', ')
+    ? gkAddrDisplay(lead.siteStreet, lead.siteCity, lead.siteState || 'VA', lead.siteZip)
     : '';
   const phoneStr = cust?.phone || lead?.customerPhone || '';
   const emailStr = cust?.email || lead?.customerEmail || '';
@@ -40613,7 +40756,7 @@ function _buildSchedContent(lead, cust, quote, type) {
   const isDirect = !_SCHED_PLATFORM_SOURCES.includes(source);
 
   const addrParts = [lead.siteStreet, lead.siteCity, lead.siteState||'VA', lead.siteZip].filter(Boolean);
-  const location  = addrParts.join(', ');
+  const location  = gkAddrDisplay(lead.siteStreet, lead.siteCity, lead.siteState || 'VA', lead.siteZip);
 
   // 2026-09-08 (28z, Jon: "Schedule now is not using the results of the AHJ
   // search"): this read the LEGACY field, then the mailing city — so a
@@ -41073,7 +41216,7 @@ async function openSchedInOutlook(_specOk) {
   const addrParts = [lead.siteStreet, lead.siteCity, lead.siteState||'VA', lead.siteZip].filter(Boolean);
   const location  = _schedIsRemote(_typeVal)
     ? _schedRemoteLocation((_cust?.phone || lead.customerPhone || '').trim())
-    : addrParts.join(', ');
+    : gkAddrDisplay(lead.siteStreet, lead.siteCity, lead.siteState || 'VA', lead.siteZip);
 
   // Construct ISO datetimes — let Outlook interpret in the user's timezone.
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York';
@@ -41252,7 +41395,7 @@ async function _sendOutlookConfirmRequest(leadId, { date, start, end, custEmail,
         proposedDate: date, proposedStartTime: start, proposedEndTime: end,
         techName,
         scopeSummary: (lead.scopeOfWork || lead.description || '').slice(0, 1500),
-        siteAddress: [lead.siteStreet, lead.siteCity, lead.siteState||'VA', lead.siteZip].filter(Boolean).join(', ')
+        siteAddress: gkAddrDisplay(lead.siteStreet, lead.siteCity, lead.siteState || 'VA', lead.siteZip)
       })
     });
     if (!tokenResp.ok) throw new Error('issue-token ' + tokenResp.status);
@@ -42714,7 +42857,7 @@ GKStore.ready.then(() => init(), e => { console.error('[GK] the CRM store did no
   const TOOLS = [['box','▭ Box'],['line','╱ Line'],['arrow','➜ Arrow'],['pen','✏️ Pen'],['text','T Text']];
 
   const _el = id => document.getElementById(id);
-  const _addr = l => [l.siteStreet, l.siteCity, l.siteState || 'VA', l.siteZip].filter(Boolean).join(', ');
+  const _addr = l => gkAddrDisplay(l.siteStreet, l.siteCity, l.siteState || 'VA', l.siteZip);
   const _canCapture = () => !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
   const _typing = t => !!(t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '')));
 
